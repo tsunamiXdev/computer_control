@@ -1,2 +1,139 @@
 # computer_control
-a complete computer control python module support pixel and accessibility and multiple platforms 
+
+Adapter-style computer control for Python: one action API for mouse, keyboard and
+accessibility, with swappable platform backends and swappable AI models.
+
+Design notes and the DeepSeek Harness analysis it builds on: see the project's
+"DSH computer use: architecture analysis" doc.
+
+## Install
+
+```sh
+pip install -e ".[macos,deepseek]"      # macOS
+pip install -e ".[windows,deepseek]"    # Windows
+pip install -e ".[dev]" && pytest       # tests (run anywhere, no desktop needed)
+```
+
+macOS: grant **Accessibility** and **Screen Recording** to the app that runs Python (Terminal,
+iTerm, VS Code) in System Settings > Privacy & Security, then restart that app.
+`MacOSBackend.request_permissions()` shows the prompts.
+
+## Layers
+
+```
+computer_control
+├── Controller          action API, input modes, routes, fallback, held-input cleanup
+├── Observation         screenshot + accessibility tree + visual elements, one coordinate frame
+├── backends/           Backend ABC; windows.py, macos.py, fake.py
+├── vision.py           VisualDetector protocol, OcrDetector, tree/visual merge
+├── killswitch.py       Ctrl+Shift+P emergency stop
+├── generation/         GenerationAdapter ABC; DeepSeekAdapter (default), AnthropicAdapter, ScriptedAdapter
+└── agent.py            natural-language observe → act → verify loop
+```
+
+## Modes: detection and action
+
+The workflow has two halves, each with its own mode: **detection** (reading and interpreting
+the screen) and **action** (pointer and keyboard operations).
+
+| Mode | Detection reads | Action uses |
+|---|---|---|
+| `background` | accessibility tree only, no screenshot | accessibility actions only (press, toggle, set value, select, expand) |
+| `pixel` | screenshot plus visual detection, no tree | real mouse and keyboard only |
+| `hybrid` (default) | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+
+```python
+Controller(mode="hybrid")                              # both halves hybrid
+Controller(detection="background", action="hybrid")    # read via accessibility, act hybrid
+```
+
+With background detection there is no screenshot, so targets are element ids; pixel actions click
+an element at the centre of its bounds. Pixel detection with background action is allowed but warns,
+because visual elements have no accessibility actions.
+
+## Action API
+
+```python
+from computer_control import Controller, Mode
+
+with Controller(mode=Mode.HYBRID) as cc:   # or detection=..., action=...; releases held input on exit
+    obs = cc.observe()                     # ids and pixels are valid for this observation only
+    print(obs.describe())
+    cc.click("e12")                        # element id
+    cc.click((640, 300))                   # pixels of obs.screenshot
+    cc.double_click("e7"); cc.right_click("e7"); cc.middle_click((10, 10))
+    cc.drag((100, 100), (400, 100)); cc.scroll(-3, at="e20"); cc.hover("e5")
+    cc.type_text("hello", "e9"); cc.set_value("e9", "hello"); cc.paste("long text")
+    cc.press("tab", ["shift"]); cc.hotkey("ctrl", "s")
+    cc.key_down("shift"); cc.mouse_down(); cc.mouse_up(); cc.key_up("shift")
+    cc.invoke("e3", "toggle")              # accessibility only, never moves the pointer
+    cc.open_app("Notes"); cc.list_windows(); cc.focus_window("1234")
+```
+
+Every action returns an `ActionResult` naming the route that delivered it and any routes that
+failed first; `cc.log` keeps them all. Errors carry stable codes (`STALE_OBSERVATION`,
+`UNSUPPORTED`, `ALL_ROUTES_FAILED`...).
+
+## Emergency stop: Ctrl+Shift+P
+
+Running computer_control takes over the mouse and keyboard. Press **Ctrl+Shift+P** at any time
+to stop it: every later action raises `EmergencyStop` before it reaches the OS, held keys and
+buttons are released, long typing and drags stop midway, and the Agent ends its run. Call
+`cc.kill_switch.reset()` to continue.
+
+* Windows: a `RegisterHotKey` listener (Ctrl+Shift+P is reserved for this while Python runs).
+* macOS: a listen-only event tap; needs the Accessibility permission. On macOS, press Control,
+  not Command.
+* `Controller(kill_switch=False)` turns it off; `kill_switch=KillSwitch()` gives a private switch
+  (`trip()` stops it from code).
+
+## Natural language
+
+```python
+from computer_control import Controller
+from computer_control.agent import Agent
+result = Agent(Controller()).run("Open System Settings and set dark mode")   # DeepSeek by default
+
+from computer_control.generation import load_adapter
+Agent(Controller(), load_adapter("anthropic")).run("...")                     # Claude instead
+```
+
+`Agent` options: `max_turns`, `max_seconds`, `confirm=callable` (approve each action),
+`dry_run=True`, `on_step=callable`. Run `examples/agent_demo.py` from a terminal.
+
+Models (the `generation` submodule):
+
+| Provider | Default model | Key |
+|---|---|---|
+| `deepseek` (default) | `deepseek-flash` (accepts screenshots) | `DEEPSEEK_API_KEY` in the environment or `.env` |
+| `anthropic` | `claude-opus-5-5` | `ant auth login`, or `ANTHROPIC_API_KEY` |
+
+Override with `CC_GENERATION_PROVIDER` and `DEEPSEEK_MODEL` in `.env`. Keep `.env` out of git
+(it's in `.gitignore`).
+
+### Writing a model adapter
+
+```python
+from computer_control.generation import GenerationAdapter, GenerationRequest, GenerationResult
+
+class MyAdapter(GenerationAdapter):
+    name = "mine"
+    def generate(self, request: GenerationRequest) -> GenerationResult: ...
+    def image_size(self, w, h): return (w, h)   # size your model sees images at
+```
+
+`adapter.complete("prompt")` gives one-shot text for simple use.
+
+### Writing a backend
+
+Subclass `backends.base.Backend` and implement the primitives (`mouse_move`, `mouse_button`,
+`scroll`, `key`, `screenshot`...). Accessibility methods are optional; without them the
+backend works in pixel mode.
+
+## Status
+
+- Core, agent loop and generation layer: covered by tests using `FakeBackend` and `ScriptedAdapter`.
+- `windows.py` and `macos.py`: written against the Win32/UI Automation and Quartz/AX APIs,
+  **not yet run on real machines**.
+- Windows background mode depends on each app exposing UI Automation patterns; controls without
+  them raise `UNSUPPORTED` in background mode.
