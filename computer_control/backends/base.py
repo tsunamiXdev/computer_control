@@ -56,7 +56,10 @@ class Backend(ABC):
     def list_windows(self) -> list[WindowInfo]:
         raise Unsupported(f"{self.name} cannot list windows")
 
-    def focus_window(self, window_id: str) -> None:
+    def focus_window(self, window_id: str, *, keyboard: bool = True, accessibility: bool = True) -> None:
+        """Bring a window to the front. ``keyboard`` / ``accessibility`` say whether the backend may
+        use keyboard input or accessibility calls to help; the Controller sets them from the action
+        mode, so a backend must not use either when it is False."""
         raise Unsupported(f"{self.name} cannot focus windows")
 
     def open_app(self, name: str) -> None:

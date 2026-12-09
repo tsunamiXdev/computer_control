@@ -51,6 +51,12 @@ With background detection there is no screenshot, so targets are element ids; pi
 an element at the centre of its bounds. Pixel detection with background action is allowed but warns,
 because visual elements have no accessibility actions.
 
+Only hybrid action mode falls back from one route to another. Background and pixel action modes
+try their single route and report the failure; they never borrow the other mode's input. Pixel mode
+makes no accessibility calls, and background mode sends no pointer or keyboard input, including
+inside `focus_window` (no Alt-key focus unlock on Windows, no `AXRaise` on macOS in pixel mode).
+`open_app` and window activation through the OS window manager are allowed in every mode.
+
 ## Action API
 
 ```python
