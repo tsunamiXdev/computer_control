@@ -69,3 +69,10 @@ class PermissionMissing(ComputerControlError):
     """An operating-system permission (Accessibility, Screen Recording) is not granted."""
 
     code = "PERMISSION_MISSING"
+
+
+class EventOrderError(InvalidArgument):
+    """A planned input sequence is not physically or logically valid (for example a button
+    released that was never pressed, or the pointer moving during a plain click)."""
+
+    code = "EVENT_ORDER"
