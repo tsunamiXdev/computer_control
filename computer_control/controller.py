@@ -13,9 +13,12 @@ Stability rules (adapted from DeepSeek Harness)
 -----------------------------------------------
 * Element ids and screenshot points belong to one observation. Using them after a newer
   observation, or before any, raises ``StaleObservation`` / ``ObservationRequired``.
-* An action is dispatched once per route. When a route fails or times out, the next route
-  allowed by the mode is tried. After a timeout the Controller observes again and finds the
+* An action is dispatched once per route. Only in hybrid action mode does a failed or timed-out
+  route fall back to the next one. After a timeout the Controller observes again and finds the
   element by its stable key first, so the fallback never acts on stale state.
+* Action modes never leak into each other: background actions use accessibility only (no pointer
+  or keyboard input), pixel actions use pointer and keyboard only (no accessibility calls), and
+  neither falls back to another route. ``_run`` enforces this for every action.
 * Keys and buttons held down with the primitives are released on ``release_all()``,
   on ``close()`` and when a ``with`` block exits.
 """
@@ -57,6 +60,17 @@ class _GuardedBackend:
         return attr
 
 Target = Any  # str | Element | tuple[float, float]
+
+# Which action mode each route belongs to. ``None`` marks OS calls that are neither accessibility
+# nor pointer/keyboard input (launching an app, raising a window) and are allowed in every mode.
+# Every route name used by the Controller must be listed here.
+ROUTE_FAMILY: dict[str, Mode | None] = {
+    "accessibility": Mode.BACKGROUND,
+    "pointer": Mode.PIXEL,
+    "keyboard": Mode.PIXEL,
+    "window": None,
+    "app": None,
+}
 
 
 def _call_with_timeout(fn: Callable[[], Any], timeout: float | None) -> Any:
@@ -257,6 +271,7 @@ class Controller:
     # ------------------------------------------------------------------ route runner
     def _run(self, action: str, routes: list[tuple[str, Callable[[Element | None], Any]]],
              element: Element | None = None) -> ActionResult:
+        routes = self._mode_routes(routes)
         if not routes:
             raise Unsupported(f"{action} is not possible with {self.action_mode.value} action mode, this target and backend")
         failures: list[tuple[str, Exception]] = []
@@ -286,6 +301,16 @@ class Controller:
         result = ActionResult(action=action, ok=False, fallbacks=[(r, str(e)) for r, e in failures])
         self.log.append(result)
         raise AllRoutesFailed(action, failures)
+
+    def _route_allowed(self, name: str) -> bool:
+        family = ROUTE_FAMILY[name]  # KeyError: a new route must be classified first
+        return family is None or self.action_mode is Mode.HYBRID or family is self.action_mode
+
+    def _mode_routes(self, routes: list[tuple[str, Callable[[Element | None], Any]]]):
+        """Drop routes the action mode forbids; outside hybrid mode keep only the first route,
+        so a failure never falls back to another route."""
+        allowed = [(name, route) for name, route in routes if self._route_allowed(name)]
+        return allowed if self.action_mode is Mode.HYBRID else allowed[:1]
 
     def _ax_route(self, element: Element | None, action: str | None, value: Any = None):
         if element is None or element.source != "accessibility" or action is None:
@@ -561,7 +586,13 @@ class Controller:
         return self.backend.list_windows()
 
     def focus_window(self, window_id: str) -> ActionResult:
-        return self._run("focus_window", [("window", lambda el: self.backend.focus_window(window_id))])
+        """Bring a window to the front with the OS window manager. Backend helpers that need
+        input are limited by the action mode: no keyboard in background mode (the Windows Alt
+        unlock), no accessibility in pixel mode (the macOS AXRaise)."""
+        keyboard = self.action_mode is not Mode.BACKGROUND
+        accessibility = self.action_mode is not Mode.PIXEL
+        return self._run("focus_window", [("window", lambda el: self.backend.focus_window(
+            window_id, keyboard=keyboard, accessibility=accessibility))])
 
     def open_app(self, name: str) -> ActionResult:
         return self._run("open_app", [("app", lambda el: self.backend.open_app(name))])

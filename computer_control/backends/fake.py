@@ -63,8 +63,8 @@ class FakeBackend(Backend):
     def list_windows(self) -> list[WindowInfo]:
         return list(self.windows)
 
-    def focus_window(self, window_id: str) -> None:
-        self.events.append(("focus_window", window_id))
+    def focus_window(self, window_id: str, *, keyboard: bool = True, accessibility: bool = True) -> None:
+        self.events.append(("focus_window", window_id, {"keyboard": keyboard, "accessibility": accessibility}))
 
     def open_app(self, name: str) -> None:
         self.events.append(("open_app", name))

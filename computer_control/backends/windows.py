@@ -23,7 +23,7 @@ from PIL import Image
 
 from .. import accessibility as ax
 from ..accessibility import Element
-from ..errors import Unsupported
+from ..errors import RouteFailed, Unsupported
 from ..types import Capabilities, JsonValue, MouseButton, Rect, Screenshot, WindowInfo
 from .base import Backend
 
@@ -234,14 +234,17 @@ class WindowsBackend(Backend):
         user32.EnumWindows(callback, 0)
         return out
 
-    def focus_window(self, window_id: str) -> None:
+    def focus_window(self, window_id: str, *, keyboard: bool = True, accessibility: bool = True) -> None:
         hwnd = wintypes.HWND(int(window_id))
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
         # Windows only lets the foreground process change focus; a lone Alt tap lifts that lock.
-        _send(_key(vk=0x12), _key(vk=0x12, flags=KEYEVENTF_KEYUP))
+        # The tap is keyboard input, so background action mode skips it.
+        if keyboard:
+            _send(_key(vk=0x12), _key(vk=0x12, flags=KEYEVENTF_KEYUP))
         if not user32.SetForegroundWindow(hwnd):
-            raise OSError(ctypes.get_last_error(), "SetForegroundWindow refused")
+            hint = "" if keyboard else " (background mode cannot send the Alt key that lifts the focus lock)"
+            raise RouteFailed(f"SetForegroundWindow refused, error {ctypes.get_last_error()}{hint}")
 
     def open_app(self, name: str) -> None:
         if os.path.exists(name):

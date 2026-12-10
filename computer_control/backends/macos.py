@@ -234,13 +234,15 @@ class MacOSBackend(Backend):
                 return w
         raise Unsupported(f"window {window_id} is not on screen")
 
-    def focus_window(self, window_id: str) -> None:
+    def focus_window(self, window_id: str, *, keyboard: bool = True, accessibility: bool = True) -> None:
         from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
         info = self._window_info(window_id)
         app = NSRunningApplication.runningApplicationWithProcessIdentifier_(info.pid)
         if app is None:
             raise Unsupported(f"no running app for window {window_id}")
         app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        if not accessibility:  # pixel action mode: no AX calls, the app activation has to do
+            return
         ax_window = self._ax_window(info)
         if ax_window is not None:
             AS.AXUIElementPerformAction(ax_window, "AXRaise")
