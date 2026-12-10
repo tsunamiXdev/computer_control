@@ -26,6 +26,8 @@ computer_control
 ├── Observation         screenshot + accessibility tree + visual elements, one coordinate frame
 ├── backends/           Backend ABC; windows.py, macos.py, fake.py
 ├── vision.py           VisualDetector protocol, OcrDetector, tree/visual merge
+├── motor/              how input is shaped: MotorProfile, DirectMotor / HumanMotor, timelines,
+│                       event-order validator, player, kinematics
 ├── killswitch.py       Ctrl+Shift+P emergency stop
 ├── generation/         GenerationAdapter ABC; DeepSeekAdapter (default), AnthropicAdapter, ScriptedAdapter
 └── agent.py            natural-language observe → act → verify loop
@@ -79,6 +81,37 @@ with Controller(mode=Mode.HYBRID) as cc:   # or detection=..., action=...; relea
 Every action returns an `ActionResult` naming the route that delivered it and any routes that
 failed first; `cc.log` keeps them all. Errors carry stable codes (`STALE_OBSERVATION`,
 `UNSUPPORTED`, `ALL_ROUTES_FAILED`...).
+
+## Motor layer: human-like input
+
+Perception decides *what* to act on; the motor layer decides *how the hand moves*. Every pointer
+and keyboard route asks the controller's motor for a timed plan, checks it, then plays it.
+
+```python
+from computer_control import Controller
+from computer_control.motor import MotorProfile
+
+profile = MotorProfile.sample(seed=7)            # one simulated person, fixed for the session
+with Controller(motor=profile) as cc:            # or motor="human" for a random person
+    obs = cc.observe()
+    cc.click(obs.find("OK")[0].id)
+```
+
+* `motor="direct"` (default): the original exact, instant input.
+* **Movement:** superposed minimum-jerk submovements (Flash & Hogan 1985; Meyer et al. 1988):
+  a slightly bowed ballistic reach that usually lands a little short, then a small correction.
+  Duration follows Fitts's law, MT = a + b·log2(D/W + 1), with W measured along the approach
+  direction. Sampled at 125 Hz, with a small tremor during motion.
+* **Aim:** the landing point is a 2D Gaussian around the target's center, its spread scaled to
+  the target's width and height and kept inside the target. Raw points get a pixel or two.
+* **Event ordering:** `motor.validate` rejects plans a person could not produce (release before
+  press, moving during a plain click, double-click gaps beyond the OS limit, keys left held).
+* **Thinking time (optional):** `MotorProfile(think=True)` adds a Hick-Hyman pause,
+  a + b·log2(n + 1), where n is the number of actionable elements in the latest observation.
+* **Timing:** click hold, dwell, double-click gap, key hold, modifier lead, typing rhythm and
+  wheel cadence come from the profile; see `motor/profile.py` for every field.
+* The route time limit is extended by each plan's own length, and Ctrl+Shift+P stops a plan
+  between two samples and releases anything it pressed.
 
 ## Emergency stop: Ctrl+Shift+P
 
