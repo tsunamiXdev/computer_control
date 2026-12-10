@@ -136,6 +136,10 @@ Subclass `backends.base.Backend` and implement the primitives (`mouse_move`, `mo
 `scroll`, `key`, `screenshot`...). Accessibility methods are optional; without them the
 backend works in pixel mode.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit convention (Conventional Commits) and the multi-machine sync workflow.
+
 ## Status
 
 - Core, agent loop and generation layer: covered by tests using `FakeBackend` and `ScriptedAdapter`.

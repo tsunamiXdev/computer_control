@@ -1,0 +1,8 @@
+# Normalise line endings so the Mac and the PC produce identical diffs.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.zip binary
