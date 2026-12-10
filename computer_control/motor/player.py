@@ -37,7 +37,8 @@ def play(timeline: Timeline, backend: Any, raw_backend: Any | None = None, *, ki
     ``raw_backend`` releases presses after a stop (defaults to ``backend``)."""
     raw = raw_backend or backend
     if deadline is not None:
-        deadline.extend(timeline.duration)
+        # the plan's own length, plus slack for OS timer granularity (about 15 ms per sleep on Windows)
+        deadline.extend(timeline.duration * 1.25 + 0.25)
     pressed: list[tuple[str, Any]] = []
     t0 = clock()
     try:

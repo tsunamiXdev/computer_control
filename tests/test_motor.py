@@ -188,9 +188,10 @@ def fast_profile(**kw):
 def test_controller_human_click_moves_along_a_path_and_lands_in_bounds():
     backend = FakeBackend(tree=tree())
     cc = Controller(backend, "hybrid", action="pixel", settle_seconds=0, kill_switch=False, motor=fast_profile(),
-                    route_timeout=0.01)  # the plan's own length is added to the limit
+                    route_timeout=0.1)  # shorter than the plan: the plan's length is added to the limit
     obs = cc.observe(visual=False)
     assert cc.click(obs.find("OK")[0].id).route == "pointer"
+    assert cc.last_timeline.duration > 0.1
     moves = [e for e in backend.events if e[0] == "move"]
     downs = [i for i, e in enumerate(backend.events) if e[0] == "button" and e[2] == "down"]
     assert len(moves) > 5
