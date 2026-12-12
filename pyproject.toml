@@ -16,7 +16,11 @@ macos = ["mss>=9", "pyobjc-framework-Quartz>=10", "pyobjc-framework-ApplicationS
 deepseek = ["openai>=1.40"]
 anthropic = ["anthropic>=2.18"]
 ocr = ["pytesseract>=0.3"]
+mcp = ["mcp>=2.3,<3"]
 dev = ["pytest>=8"]
+
+[project.scripts]
+computer-control-mcp = "computer_control.mcp.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["computer_control*"]
