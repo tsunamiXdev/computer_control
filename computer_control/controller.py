@@ -7,7 +7,9 @@ Most actions take a ``target``:
 * an element id string from the latest observation (``"e12"`` from the tree, ``"v3"`` visual),
 * an ``Element`` from the latest observation,
 * an ``(x, y)`` tuple in pixels of the latest observation's screenshot,
-* or, with ``screen=True``, an ``(x, y)`` tuple in raw screen units.
+* or, with ``screen=True``, an ``(x, y)`` tuple in raw screen units,
+* or a ``Rect`` in screen units: a target region. Pointer actions aim inside it the way they aim
+  inside an element's bounds (with the advance-movement motor, off-center within the region).
 
 Stability rules (adapted from DeepSeek Harness)
 -----------------------------------------------
@@ -21,6 +23,13 @@ Stability rules (adapted from DeepSeek Harness)
   neither falls back to another route. ``_run`` enforces this for every action.
 * Keys and buttons held down with the primitives are released on ``release_all()``,
   on ``close()`` and when a ``with`` block exits.
+
+Motor layer
+-----------
+Pointer and keyboard routes do not send input directly: the ``motor`` plans a timed sequence of
+events (see ``computer_control.motor``), the sequence is checked for valid ordering, then played.
+``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"`` or a ``MotorProfile``
+moves, clicks and types like one person for the whole session.
 """
 
 from __future__ import annotations
@@ -37,6 +46,8 @@ from .errors import (AllRoutesFailed, ElementNotFound, InvalidArgument, Observat
 from .observation import Observation
 from .types import MODIFIERS, ActionResult, Mode, MouseButton, Rect, WindowInfo
 from .killswitch import EmergencyStop, KillSwitch, default_kill_switch
+from .motor import Aim, Motor, MotorProfile, Timeline, make_motor, play, validate
+from .motor.player import Deadline
 from .vision import VisualDetector, merge
 
 _GUARDED = {"mouse_move", "mouse_button", "scroll", "key", "type_text", "perform", "focus_window",
@@ -73,8 +84,11 @@ ROUTE_FAMILY: dict[str, Mode | None] = {
 }
 
 
-def _call_with_timeout(fn: Callable[[], Any], timeout: float | None) -> Any:
-    if timeout is None:
+def _call_with_timeout(fn: Callable[[], Any], timeout: float | Deadline | None) -> Any:
+    """Run ``fn`` with a time limit. A ``Deadline`` can be extended while ``fn`` runs (the motor
+    player adds the length of its plan) and is cancelled on timeout so playback stops."""
+    deadline = timeout if isinstance(timeout, Deadline) else Deadline(timeout)
+    if deadline.end is None:
         return fn()
     box: dict[str, Any] = {}
 
@@ -86,9 +100,16 @@ def _call_with_timeout(fn: Callable[[], Any], timeout: float | None) -> Any:
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    thread.join(timeout)
+    started = time.monotonic()
+    while thread.is_alive():
+        remaining = deadline.remaining()
+        if remaining is None or remaining <= 0:
+            break
+        thread.join(min(remaining, 0.05))
     if thread.is_alive():
-        raise RouteTimeout(f"no result after {timeout:.1f}s; input may already have been delivered")
+        deadline.cancelled.set()
+        raise RouteTimeout(f"no result after {time.monotonic() - started:.1f}s; "
+                           "input may already have been delivered")
     if "error" in box:
         raise box["error"]
     return box.get("value")
@@ -99,7 +120,8 @@ class Controller:
                  detection: Mode | str | None = None, action: Mode | str | None = None,
                  detector: VisualDetector | None = None, route_timeout: float | None = 5.0,
                  min_actionable: int = 3, settle_seconds: float = 0.05,
-                 type_interval: float = 0.0, kill_switch: KillSwitch | bool = True) -> None:
+                 type_interval: float = 0.0, kill_switch: KillSwitch | bool = True,
+                 motor: Motor | MotorProfile | str | None = "direct") -> None:
         if backend is None:
             from .backends import default_backend
             backend = default_backend()
@@ -125,6 +147,12 @@ class Controller:
         self.min_actionable = min_actionable
         self.settle_seconds = settle_seconds
         self.type_interval = type_interval
+        # How pointer and keyboard input is shaped: "direct", "advance-movement", a MotorProfile or a Motor.
+        self.motor: Motor = make_motor(motor, type_interval=type_interval)
+        self._deadline: Deadline | None = None
+        self.last_timeline: Timeline | None = None
+        # Bounds each pointer press aimed at (None for a raw point), for metrics.summarize(targets=...)
+        self.click_targets: list[Rect | None] = []
         self.observation: Observation | None = None
         self.log: list[ActionResult] = []
         self._serial = 0
@@ -244,6 +272,8 @@ class Controller:
 
     def _point(self, target: Target, *, screen: bool = False) -> tuple[float, float] | None:
         """Screen-unit point for a target, or None when it has no bounds."""
+        if isinstance(target, Rect):
+            return target.center
         element = self._element(target)
         if element is not None:
             return element.bounds.center if element.bounds is not None else None
@@ -278,7 +308,8 @@ class Controller:
         current = element
         for name, route in routes:
             try:
-                outcome = _call_with_timeout(lambda: route(current), self.route_timeout)
+                self._deadline = Deadline(self.route_timeout)
+                outcome = _call_with_timeout(lambda: route(current), self._deadline)
                 if outcome is False:
                     raise RouteFailed("the element did not accept the action")
                 result = ActionResult(action=action, ok=True, route=name,
@@ -333,29 +364,44 @@ class Controller:
     def _keyboard_allowed(self) -> bool:
         return self.action_mode is not Mode.BACKGROUND and self.backend.capabilities().keyboard
 
-    def _with_modifiers(self, modifiers: Sequence[str], fn: Callable[[], None]) -> None:
-        pressed: list[str] = []
-        try:
-            for m in modifiers:
-                self.backend.key(m, True)
-                pressed.append(m)
-            fn()
-        finally:
-            for m in reversed(pressed):
-                self.raw_backend.key(m, False)
+    def _choices(self) -> int:
+        """How many things the person could act on now (for Hick-Hyman thinking time)."""
+        if self.observation is None:
+            return 1
+        return max(1, sum(1 for e in self.observation.elements.values() if e.actions or e.settable))
 
-    def _pointer_click(self, point: tuple[float, float], button: MouseButton, count: int,
+    def _play(self, timeline: Timeline, *, think: bool = True) -> None:
+        """Validate a motor plan against what is held now, then perform it."""
+        validate(timeline, held_buttons=self._held_buttons, held_keys=self._held_keys,
+                 double_click_time=self.motor.double_click_time)
+        if think:
+            timeline = timeline.delayed(self.motor.think(self._choices()))
+        self.last_timeline = timeline  # for logging and movement statistics
+        play(timeline, self.backend, self.raw_backend, kill_switch=self.kill_switch, deadline=self._deadline)
+
+    def _start(self) -> tuple[float, float]:
+        return self.backend.cursor_position()
+
+    def _aim(self, el: Element | None, target: Target, screen: bool = False) -> Aim:
+        """Point and bounds to aim at: the element's bounds when known, else the exact point."""
+        if el is not None and el.bounds is not None:
+            return Aim(el.bounds.center, el.bounds)
+        if isinstance(target, Rect):
+            return Aim(target.center, target)
+        point = self._point(target, screen=screen)
+        if point is None:
+            raise Unsupported("target has no on-screen bounds")
+        element = self._element(target)
+        return Aim(point, element.bounds if element is not None else None)
+
+    def _pointer_click(self, aim: Aim, button: MouseButton, count: int,
                        modifiers: Sequence[str], hold_ms: int) -> None:
-        def go() -> None:
-            self.backend.mouse_move(*point)
-            for i in range(count):
-                self.backend.mouse_button(button, True, click_count=i + 1)
-                try:
-                    if hold_ms:
-                        time.sleep(hold_ms / 1000)
-                finally:
-                    self.raw_backend.mouse_button(button, False, click_count=i + 1)
-        self._with_modifiers(modifiers, go)
+        self._play(self._plan_click(aim, button, count, modifiers, hold_ms))
+
+    def _plan_click(self, aim: Aim, button: MouseButton = MouseButton.LEFT, count: int = 1,
+                    modifiers: Sequence[str] = (), hold_ms: int = 0) -> Timeline:
+        self.click_targets.extend([aim.rect] * count)
+        return self.motor.click(self._start(), aim, button, count, modifiers, hold_ms)
 
     # ------------------------------------------------------------------ mouse actions
     def click(self, target: Target, *, button: MouseButton | str = MouseButton.LEFT, count: int = 1,
@@ -379,10 +425,7 @@ class Controller:
                 routes.append(("accessibility", r))
         if self._pointer_allowed():
             def pointer(el: Element | None) -> None:
-                point = el.bounds.center if el is not None and el.bounds is not None else self._point(target, screen=screen)
-                if point is None:
-                    raise Unsupported("target has no on-screen bounds")
-                self._pointer_click(point, button, count, mods, hold_ms)
+                self._pointer_click(self._aim(el, target, screen), button, count, mods, hold_ms)
             routes.append(("pointer", pointer))
         name = {1: "click", 2: "double_click", 3: "triple_click"}[count]
         if button is not MouseButton.LEFT:
@@ -401,10 +444,8 @@ class Controller:
     def hover(self, target: Target, *, screen: bool = False) -> ActionResult:
         if not self._pointer_allowed():
             raise Unsupported(f"hover needs pointer input, not available in {self.action_mode.value} action mode")
-        point = self._point(target, screen=screen)
-        if point is None:
-            raise Unsupported("target has no on-screen bounds")
-        return self._run("hover", [("pointer", lambda el: self.backend.mouse_move(*point))])
+        aim = self._aim(None, target, screen)
+        return self._run("hover", [("pointer", lambda el: self._play(self.motor.move(self._start(), aim)))])
 
     def drag(self, start: Target, end: Target, *, button: MouseButton | str = MouseButton.LEFT,
              modifiers: Sequence[str] = (), steps: int = 12, duration: float = 0.3,
@@ -413,22 +454,10 @@ class Controller:
             raise Unsupported(f"drag needs pointer input, not available in {self.action_mode.value} action mode")
         button = MouseButton(button)
         mods = self._check_modifiers(modifiers)
-        a, b = self._point(start, screen=screen), self._point(end, screen=screen)
-        if a is None or b is None:
-            raise Unsupported("drag targets need on-screen bounds")
+        a, b = self._aim(None, start, screen), self._aim(None, end, screen)
 
         def go(_: Element | None) -> None:
-            def inner() -> None:
-                self.backend.mouse_move(*a)
-                self.backend.mouse_button(button, True)
-                try:
-                    for i in range(1, steps + 1):
-                        t = i / steps
-                        self.backend.mouse_move(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-                        time.sleep(duration / steps)
-                finally:
-                    self.raw_backend.mouse_button(button, False)
-            self._with_modifiers(mods, inner)
+            self._play(self.motor.drag(self._start(), a, b, button, mods, steps=steps, duration=duration))
         return self._run("drag", [("pointer", go)])
 
     def scroll(self, dy: int = 0, dx: int = 0, *, at: Target | None = None, screen: bool = False) -> ActionResult:
@@ -437,12 +466,10 @@ class Controller:
             raise Unsupported(f"scroll needs pointer input, not available in {self.action_mode.value} action mode")
         if not dx and not dy:
             raise InvalidArgument("dx or dy must be nonzero")
-        point = self._point(at, screen=screen) if at is not None else None
+        aim = self._aim(None, at, screen) if at is not None else None
 
         def go(_: Element | None) -> None:
-            if point is not None:
-                self.backend.mouse_move(*point)
-            self.backend.scroll(int(dx), int(dy))
+            self._play(self.motor.scroll(self._start(), aim, int(dx), int(dy)))
         return self._run("scroll", [("pointer", go)])
 
     # ------------------------------------------------------------------ mouse primitives
@@ -455,7 +482,7 @@ class Controller:
         button = MouseButton(button)
 
         def go(_: Element | None) -> None:
-            self.backend.mouse_button(button, True)
+            self._play(self.motor.button(button, True), think=False)
             self._held_buttons.append(button)
         return self._run("mouse_down", [("pointer", go)])
 
@@ -465,7 +492,10 @@ class Controller:
         button = MouseButton(button)
 
         def go(_: Element | None) -> None:
-            self.backend.mouse_button(button, False)
+            if button in self._held_buttons:
+                self._play(self.motor.button(button, False), think=False)
+            else:  # not ours to validate against; send it as asked
+                self.backend.mouse_button(button, False)
             if button in self._held_buttons:
                 self._held_buttons.remove(button)
         return self._run("mouse_up", [("pointer", go)])
@@ -481,10 +511,7 @@ class Controller:
         mods = self._check_modifiers(modifiers)
 
         def go(_: Element | None) -> None:
-            def inner() -> None:
-                self.backend.key(key, True)
-                self.backend.key(key, False)
-            self._with_modifiers(mods, inner)
+            self._play(self.motor.press(key, mods))
         return self._run("press", [("keyboard", go)])
 
     def hotkey(self, *keys: str) -> ActionResult:
@@ -499,7 +526,7 @@ class Controller:
             raise Unsupported(f"key_down needs keyboard input, not available in {self.action_mode.value} action mode")
 
         def go(_: Element | None) -> None:
-            self.backend.key(key, True)
+            self._play(self.motor.key(key, True), think=False)
             self._held_keys.append(key)
         return self._run("key_down", [("keyboard", go)])
 
@@ -508,7 +535,10 @@ class Controller:
             raise Unsupported(f"key_up needs keyboard input, not available in {self.action_mode.value} action mode")
 
         def go(_: Element | None) -> None:
-            self.backend.key(key, False)
+            if key in self._held_keys:
+                self._play(self.motor.key(key, False), think=False)
+            else:
+                self.backend.key(key, False)
             if key in self._held_keys:
                 self._held_keys.remove(key)
         return self._run("key_up", [("keyboard", go)])
@@ -524,18 +554,11 @@ class Controller:
                 routes.append(("accessibility", r))
         if self._keyboard_allowed():
             def keyboard(el: Element | None) -> None:
+                plan = Timeline()
                 if target is not None:
-                    point = el.bounds.center if el is not None and el.bounds is not None else self._point(target)
-                    if point is None:
-                        raise Unsupported("target has no on-screen bounds to focus")
-                    self._pointer_click(point, MouseButton.LEFT, 1, (), 0)
-                if self.type_interval:
-                    for ch in text:
-                        self.backend.type_text(ch)
-                        time.sleep(self.type_interval)
-                else:
-                    for i in range(0, len(text), 16):  # chunks, so the kill switch can interrupt
-                        self.backend.type_text(text[i:i + 16])
+                    plan = self._plan_click(self._aim(el, target))
+                plan = plan.then(self.motor.type(text), gap=self.motor.think(1) if plan.events else 0.0)
+                self._play(plan)
             routes.append(("keyboard", keyboard))
         return self._run("type_text", routes, element)
 
@@ -563,12 +586,13 @@ class Controller:
             select_all = "cmd" if sys.platform == "darwin" else "ctrl"
 
             def keyboard(el: Element | None) -> None:
-                point = (el or element).bounds.center if (el or element).bounds else None
-                if point is None:
+                current = el or element
+                if current.bounds is None:
                     raise Unsupported("target has no on-screen bounds to focus")
-                self._pointer_click(point, MouseButton.LEFT, 1, (), 0)
-                self._with_modifiers([select_all], lambda: (self.backend.key("a", True), self.backend.key("a", False)))
-                self.backend.type_text(value)
+                plan = self._plan_click(Aim(current.bounds.center, current.bounds))
+                plan = plan.then(self.motor.press("a", [select_all]), gap=self.motor.think(1))
+                plan = plan.then(self.motor.type(value), gap=self.motor.think(1))
+                self._play(plan)
             routes.append(("keyboard", keyboard))
         return self._run("set_value", routes, element)
 
