@@ -24,7 +24,7 @@ def test_agent_runs_tools_and_finishes():
         [("invoke", {"element_id": "e3", "action": "toggle"})],
         [("done", {"success": True, "summary": "Dark mode is on"})],
     ])
-    result = Agent(Controller(b, settle_seconds=0), model).run("turn on dark mode")
+    result = Agent(Controller(b, "hybrid", settle_seconds=0), model).run("turn on dark mode")
     assert result.success and result.summary == "Dark mode is on"
     assert [s.call.name for s in result.steps] == ["open_app", "click", "invoke"]
     assert ("open_app", "System Settings") in b.events

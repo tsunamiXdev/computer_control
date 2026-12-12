@@ -43,12 +43,28 @@ the screen) and **action** (pointer and keyboard operations).
 |---|---|---|
 | `background` | accessibility tree only, no screenshot | accessibility actions only (press, toggle, set value, select, expand) |
 | `pixel` | screenshot plus visual detection, no tree | real mouse and keyboard only |
-| `hybrid` (default) | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+| `hybrid` | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+
+Defaults: **detection `hybrid`, action `pixel`** (see, then act with the real mouse and keyboard).
 
 ```python
+Controller()                                           # detection hybrid, action pixel
 Controller(mode="hybrid")                              # both halves hybrid
 Controller(detection="background", action="hybrid")    # read via accessibility, act hybrid
 ```
+
+### Runtime commands
+
+```python
+cc.set_mode("action", "hybrid")        # layer: detection|perception, action|motor, both|all
+cc.set_mode("perception", "background")
+cc.set_motor("advance-movement")       # or "direct"; profile=... picks a saved profile
+cc.create_profile("qa-1")              # shuffle + save a behavior profile, and switch to it
+cc.load_profile("qa-1")                # switch to a saved profile ("default" if no name)
+cc.settings()                          # {"detection": ..., "action": ..., "motor": ..., "profile": ...}
+```
+
+Each command returns `settings()`. A mode change applies from the next `observe()` or action.
 
 With background detection there is no screenshot, so targets are element ids; pixel actions click
 an element at the centre of its bounds. Pixel detection with background action is allowed but warns,

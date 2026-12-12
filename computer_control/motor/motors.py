@@ -142,6 +142,7 @@ class AdvancedMotor(Motor):
 
     def __init__(self, profile: MotorProfile | None = None, *, rng: random.Random | None = None) -> None:
         self.profile = profile or MotorProfile()
+        self.profile_name: str | None = None   # set when loaded from a saved profile
         self.rng = rng or self.profile.rng()
         self.double_click_time = self.profile.double_click_time_ms / 1000
 
@@ -260,8 +261,10 @@ def make_motor(spec: "Motor | MotorProfile | str | None", *, type_interval: floa
             raise InvalidArgument("a profile only applies to motor='advance-movement'")
         return DirectMotor(type_interval)
     if spec == "advance-movement":
-        from .profiles import resolve
-        return AdvancedMotor(resolve(profile), rng=random.Random())
+        from .profiles import DEFAULT, resolve
+        motor = AdvancedMotor(resolve(profile), rng=random.Random())
+        motor.profile_name = DEFAULT if profile is None else profile if isinstance(profile, str) else None
+        return motor
     raise ValueError(f"unknown motor {spec!r}; use 'direct', 'advance-movement', a MotorProfile or a Motor")
 
 

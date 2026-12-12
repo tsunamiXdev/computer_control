@@ -76,8 +76,13 @@ def save_profile(profile: MotorProfile, name: str, *, overwrite: bool = False) -
 
 
 def load_profile(name: str) -> MotorProfile:
-    """Load the saved profile called ``name``."""
+    """Load the saved profile called ``name``. ``"default"`` is created on first use."""
     path = _path(name)
+    if not path.exists() and name == DEFAULT:
+        try:
+            new_profile(DEFAULT)
+        except InvalidArgument:  # another process created it first
+            pass
     if not path.exists():
         raise ProfileNotFound(f"no profile {name!r} in {path.parent}; saved: {list_profiles() or 'none'}")
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
@@ -94,13 +99,7 @@ def new_profile(name: str, *, seed: int | None = None, overwrite: bool = False, 
 
 def default_profile() -> MotorProfile:
     """The saved ``default`` profile, created (shuffled and saved) on first use."""
-    try:
-        return load_profile(DEFAULT)
-    except ProfileNotFound:
-        try:
-            return new_profile(DEFAULT)
-        except InvalidArgument:  # another process created it first
-            return load_profile(DEFAULT)
+    return load_profile(DEFAULT)
 
 
 def list_profiles() -> list[str]:

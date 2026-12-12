@@ -4,7 +4,7 @@ Quick start::
 
     from computer_control import Controller, Mode
 
-    with Controller(mode=Mode.HYBRID) as cc:
+    with Controller() as cc:        # detection hybrid, action pixel; see cc.set_mode(...)
         obs = cc.observe()
         print(obs.describe())
         cc.click("e12")            # element id from the tree
