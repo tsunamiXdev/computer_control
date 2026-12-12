@@ -68,9 +68,9 @@ class Movement:
     peak_speed: float
     mean_speed: float
     speed_cv: float
-    time_to_peak: float        # share of the duration
+    time_to_peak: float        # when speed peaks, as a share of the duration (0..1)
     end_ratio: float           # speed over the last step / peak speed (braking into the target)
-    submovements: int          # speed peaks above 20 % of the peak
+    submovements: int          # speed peaks above 20 % of the peak, prominent by 10 % of it
     ldlj: float                # log dimensionless jerk, -ln(T^5/A^2 * integral |jerk|^2); higher = smoother
     turn_mean: float           # mean |direction change| per step
     turn_entropy: float        # entropy of direction changes (15 degree bins)
@@ -98,36 +98,40 @@ def movement_features(samples: Sequence[Sample], *, teleport_speed: float = 2000
     ux, uy = ((xs[-1] - xs[0]) / distance, (ys[-1] - ys[0]) / distance) if distance else (0.0, 0.0)
     deviation = max(abs((x - xs[0]) * uy - (y - ys[0]) * ux) for x, y in zip(xs, ys))
 
-    speeds, tv, teleports = [], [], 0
+    teleports = 0
     for i, d in enumerate(steps, start=1):
         dt = ts[i] - ts[i - 1]
-        if dt <= 0:
-            if d > 0:
-                teleports += 1
-            continue
-        v = d / dt
-        if v > teleport_speed:
+        if (dt <= 0 and d > 0) or (dt > 0 and d / dt > teleport_speed):
             teleports += 1
-        speeds.append(v)
-        tv.append((ts[i] + ts[i - 1]) / 2)
+
+    # Time derivatives use a uniform grid and a 40 ms window, so jitter in when each sample was
+    # sent (a few ms on a real OS) does not show up as speed wobble or extra submovements.
+    gt, gx, gy = _resample(ts, xs, ys, GRID_DT)
+    k = SPEED_HALF_WINDOW
+    speeds, tv = [], []
+    for i in range(len(gt)):
+        lo, hi = max(0, i - k), min(len(gt) - 1, i + k)
+        if hi > lo:
+            speeds.append(math.hypot(gx[hi] - gx[lo], gy[hi] - gy[lo]) / (gt[hi] - gt[lo]))
+            tv.append(gt[i])
     peak = max(speeds) if speeds else 0.0
     t_peak = (tv[speeds.index(peak)] - ts[0]) / duration if speeds and duration else 0.0
-    peaks = sum(1 for i in range(1, len(speeds) - 1)
-                if speeds[i] > 0.2 * peak and speeds[i] >= speeds[i - 1] and speeds[i] > speeds[i + 1])
-    if speeds and speeds[-1] > 0.2 * peak and len(speeds) > 1 and speeds[-1] > speeds[-2]:
-        peaks += 1
+    peaks = _count_peaks(speeds, floor=0.2 * peak, prominence=0.1 * peak)
 
-    # log dimensionless jerk from the position's third derivative (vector, so sideways shake counts)
-    vx, tvx = _deriv(xs, ts)
-    vy, _ = _deriv(ys, ts)
+    # log dimensionless jerk from the position's third derivative (vector, so sideways shake counts),
+    # with a moving-average low-pass at each derivative stage
+    sx, sy = _smooth(gx, k), _smooth(gy, k)
+    vx, tvx = _deriv(sx, gt)
+    vy, _ = _deriv(sy, gt)
+    vx, vy = _smooth(vx, k), _smooth(vy, k)            # each derivative amplifies noise: smooth again
     ax_, tax = _deriv(vx, tvx)
     ay_, _ = _deriv(vy, tvx)
-    jx, tj = _deriv(ax_, tax)
+    ax_, ay_ = _smooth(ax_, k), _smooth(ay_, k)
+    jx, _ = _deriv(ax_, tax)
     jy, _ = _deriv(ay_, tax)
     amplitude = distance or length
     if jx and amplitude and duration:
-        dt_mean = duration / max(1, len(samples) - 1)
-        integral = sum(a * a + b * b for a, b in zip(jx, jy)) * dt_mean
+        integral = sum(a * a + b * b for a, b in zip(jx, jy)) * GRID_DT
         ldlj = -math.log(max(integral * duration ** 5 / (amplitude * amplitude), 1e-12))
     else:
         ldlj = 0.0
@@ -163,6 +167,56 @@ def movement_features(samples: Sequence[Sample], *, teleport_speed: float = 2000
         tremor_rms=math.sqrt(statistics.fmean(tremor)) if tremor else 0.0,
         teleports=teleports, periodicity=_periodicity(speeds),
         start=(xs[0], ys[0]), end=(xs[-1], ys[-1]))
+
+
+GRID_DT = 0.01            # s, resampling step for time derivatives
+SPEED_HALF_WINDOW = 2     # grid steps each side: a 40 ms speed window
+
+
+def _resample(ts: list[float], xs: list[float], ys: list[float], dt: float):
+    """Positions linearly interpolated on a uniform time grid from ts[0] to ts[-1]."""
+    n = max(2, int(round((ts[-1] - ts[0]) / dt)) + 1)
+    step = (ts[-1] - ts[0]) / (n - 1) if n > 1 else dt
+    gt, gx, gy, j = [], [], [], 0
+    for i in range(n):
+        t = ts[0] + i * step
+        while j < len(ts) - 2 and ts[j + 1] < t:
+            j += 1
+        t0, t1 = ts[j], ts[j + 1]
+        f = (t - t0) / (t1 - t0) if t1 > t0 else 1.0
+        f = min(max(f, 0.0), 1.0)
+        gt.append(t)
+        gx.append(xs[j] + (xs[j + 1] - xs[j]) * f)
+        gy.append(ys[j] + (ys[j + 1] - ys[j]) * f)
+    return gt, gx, gy
+
+
+def _smooth(values: list[float], k: int) -> list[float]:
+    out = []
+    for i in range(len(values)):
+        lo, hi = max(0, i - k), min(len(values), i + k + 1)
+        out.append(sum(values[lo:hi]) / (hi - lo))
+    return out
+
+
+def _count_peaks(speeds: list[float], *, floor: float, prominence: float) -> int:
+    """Speed peaks above ``floor`` that stand out by ``prominence`` from the dip before them."""
+    count, rising_from, top = 0, speeds[0] if speeds else 0.0, None
+    for i in range(1, len(speeds)):
+        v = speeds[i]
+        if top is None:
+            if v - rising_from >= prominence and v > floor:
+                top = v
+            rising_from = min(rising_from, v)
+        else:
+            if v > top:
+                top = v
+            elif top - v >= prominence:
+                count += 1
+                top, rising_from = None, v
+    if top is not None:
+        count += 1
+    return count
 
 
 def _periodicity(speeds: list[float]) -> float:

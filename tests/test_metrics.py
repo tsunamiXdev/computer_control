@@ -150,3 +150,15 @@ def test_direct_motor_shows_up_as_jumps():
     rep = summarize(from_timeline(tl, start=(0, 0)))
     assert rep.movements["count"] == 0          # a single jump is not a movement
     assert rep.clicks["zero_duration"] == 1 and rep.ordering["zero_time_pairs"] == 1
+
+
+def test_send_time_jitter_does_not_create_submovements():
+    from dataclasses import replace
+    m, recs, rects = advanced_session()
+    r = random.Random(0)
+    jittered = sorted((replace(x, t=x.t + r.uniform(0, 0.004)) for x in recs), key=lambda x: x.t)
+    clean, noisy = summarize(recs, targets=rects).movements, summarize(jittered, targets=rects).movements
+    assert noisy["submovements"].mean == pytest.approx(clean["submovements"].mean, abs=0.2)
+    assert noisy["submovements"].median <= 2
+    assert noisy["ldlj"].median == pytest.approx(clean["ldlj"].median, abs=1.0)
+    assert noisy["time_to_peak"].median == pytest.approx(clean["time_to_peak"].median, abs=0.05)
