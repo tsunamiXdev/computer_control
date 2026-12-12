@@ -7,7 +7,9 @@ Most actions take a ``target``:
 * an element id string from the latest observation (``"e12"`` from the tree, ``"v3"`` visual),
 * an ``Element`` from the latest observation,
 * an ``(x, y)`` tuple in pixels of the latest observation's screenshot,
-* or, with ``screen=True``, an ``(x, y)`` tuple in raw screen units.
+* or, with ``screen=True``, an ``(x, y)`` tuple in raw screen units,
+* or a ``Rect`` in screen units: a target region. Pointer actions aim inside it the way they aim
+  inside an element's bounds (with the advance-movement motor, off-center within the region).
 
 Stability rules (adapted from DeepSeek Harness)
 -----------------------------------------------
@@ -270,6 +272,8 @@ class Controller:
 
     def _point(self, target: Target, *, screen: bool = False) -> tuple[float, float] | None:
         """Screen-unit point for a target, or None when it has no bounds."""
+        if isinstance(target, Rect):
+            return target.center
         element = self._element(target)
         if element is not None:
             return element.bounds.center if element.bounds is not None else None
@@ -382,6 +386,8 @@ class Controller:
         """Point and bounds to aim at: the element's bounds when known, else the exact point."""
         if el is not None and el.bounds is not None:
             return Aim(el.bounds.center, el.bounds)
+        if isinstance(target, Rect):
+            return Aim(target.center, target)
         point = self._point(target, screen=screen)
         if point is None:
             raise Unsupported("target has no on-screen bounds")

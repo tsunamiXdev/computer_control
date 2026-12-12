@@ -225,3 +225,16 @@ def test_motor_names():
     assert isinstance(make_motor("direct"), DirectMotor)
     with pytest.raises(ValueError):
         make_motor("human")
+
+
+def test_rect_targets_aim_inside_the_region():
+    backend = FakeBackend(tree=tree())
+    cc = Controller(backend, "pixel", settle_seconds=0, kill_switch=False, motor=fast_profile())
+    region = Rect(400, 300, 120, 30)
+    for _ in range(5):
+        cc.click(region)
+        assert region.contains(*backend.cursor_position())
+    assert cc.click_targets == [region] * 5
+    direct = FakeBackend()
+    Controller(direct, "pixel", settle_seconds=0, kill_switch=False).click(region)
+    assert ("move", 460.0, 315.0) in direct.events
