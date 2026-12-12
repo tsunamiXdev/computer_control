@@ -79,7 +79,7 @@ class RecordingBackend:
     """Wraps a backend and records every input primitive it sends, with send times.
 
         rec = RecordingBackend(default_backend())
-        with Controller(rec, motor="human") as cc: ...
+        with Controller(rec, motor="advance-movement") as cc: ...
         report = summarize(rec.records)
     """
 

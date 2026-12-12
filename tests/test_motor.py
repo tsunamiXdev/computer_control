@@ -9,7 +9,7 @@ from computer_control import Controller, EmergencyStop, KillSwitch, MouseButton,
 from computer_control.accessibility import Element
 from computer_control.backends import FakeBackend
 from computer_control.errors import EventOrderError
-from computer_control.motor import (Aim, DirectMotor, Event, HumanMotor, MotorProfile, Timeline, fitts_id,
+from computer_control.motor import (Aim, DirectMotor, Event, AdvancedMotor, MotorProfile, Timeline, fitts_id,
                                     kinematics, validate)
 from computer_control.motor.aim import aim_point
 from computer_control.motor.events import DOWN, KEY_DOWN, KEY_UP, MOVE, SCROLL, TEXT, UP
@@ -18,8 +18,8 @@ from computer_control.motor.trajectory import reach
 L = MouseButton.LEFT
 
 
-def human(seed=1, **kw):
-    return HumanMotor(MotorProfile.sample(seed, **kw))
+def adv(seed=1, **kw):
+    return AdvancedMotor(MotorProfile.sample(seed, **kw))
 
 
 # ------------------------------------------------------------------ trajectories
@@ -76,8 +76,8 @@ def test_sampled_profiles_stay_in_human_ranges_and_are_reproducible():
 
 
 def test_same_profile_seed_gives_same_session():
-    t1 = human(9).click((0, 0), Aim((300, 300), Rect(280, 290, 40, 20)), L)
-    t2 = human(9).click((0, 0), Aim((300, 300), Rect(280, 290, 40, 20)), L)
+    t1 = adv(9).click((0, 0), Aim((300, 300), Rect(280, 290, 40, 20)), L)
+    t2 = adv(9).click((0, 0), Aim((300, 300), Rect(280, 290, 40, 20)), L)
     assert t1.events == t2.events
 
 
@@ -123,7 +123,7 @@ def test_validator_rejects_impossible_sequences():
     validate(Timeline([Event(0, MOVE, x=1, y=1)]), held_buttons=[L])  # moving with a held button
 
 
-@pytest.mark.parametrize("motor", [DirectMotor(), human(1), human(2, think=True)])
+@pytest.mark.parametrize("motor", [DirectMotor(), adv(1), adv(2, think=True)])
 @pytest.mark.parametrize("count", [1, 2, 3])
 def test_every_planned_click_is_a_valid_sequence(motor, count):
     tl = motor.click((0, 0), Aim((400, 300), Rect(380, 290, 40, 20)), L, count, ["shift", "ctrl"])
@@ -136,8 +136,8 @@ def test_every_planned_click_is_a_valid_sequence(motor, count):
     assert [e.click_count for e in tl.events if e.kind == DOWN] == list(range(1, count + 1))
 
 
-def test_human_click_and_key_timing_is_in_human_ranges():
-    m = human(6)
+def test_advanced_click_and_key_timing_is_in_human_ranges():
+    m = adv(6)
     holds, gaps = [], []
     for _ in range(300):
         tl = m.click((0, 0), Aim((10, 10)), L, 2)
@@ -153,8 +153,8 @@ def test_human_click_and_key_timing_is_in_human_ranges():
     assert "".join(e.text for e in typed.events) == "hello world " * 20
 
 
-def test_human_drag_and_scroll_are_valid():
-    m = human(3)
+def test_advanced_drag_and_scroll_are_valid():
+    m = adv(3)
     tl = m.drag((0, 0), Aim((100, 100)), Aim((500, 120)), L, ["alt"])
     validate(tl, start=(0, 0))
     i_down = next(i for i, e in enumerate(tl.events) if e.kind == DOWN)
@@ -167,10 +167,10 @@ def test_human_drag_and_scroll_are_valid():
 
 
 def test_hick_hyman_thinking_time_grows_with_choices():
-    m = human(8, think=True, hick_sigma=0.0)
+    m = adv(8, think=True, hick_sigma=0.0)
     assert m.think(1) < m.think(7) < m.think(63)
     assert m.think(63) == pytest.approx(m.profile.hick_a + m.profile.hick_b * 6, rel=1e-6)
-    assert human(8).think(63) == 0.0
+    assert adv(8).think(63) == 0.0
 
 
 # ------------------------------------------------------------------ controller integration
@@ -185,7 +185,7 @@ def fast_profile(**kw):
                                keystroke_interval_ms=5, **kw)
 
 
-def test_controller_human_click_moves_along_a_path_and_lands_in_bounds():
+def test_controller_advanced_click_moves_along_a_path_and_lands_in_bounds():
     backend = FakeBackend(tree=tree())
     cc = Controller(backend, "hybrid", action="pixel", settle_seconds=0, kill_switch=False, motor=fast_profile(),
                     route_timeout=0.1)  # shorter than the plan: the plan's length is added to the limit
@@ -202,7 +202,7 @@ def test_controller_human_click_moves_along_a_path_and_lands_in_bounds():
     assert [e for e in backend.events if e[0] == "type"][-2:] == [("type", "h"), ("type", "i")]
 
 
-def test_kill_switch_stops_a_human_drag_and_releases_the_button():
+def test_kill_switch_stops_an_advanced_drag_and_releases_the_button():
     switch = KillSwitch()
     backend = FakeBackend(tree=tree())
     cc = Controller(backend, "pixel", settle_seconds=0, kill_switch=switch, route_timeout=None,
@@ -216,3 +216,12 @@ def test_kill_switch_stops_a_human_drag_and_releases_the_button():
     assert any(e[0] == "button" and e[2] == "down" for e in backend.events)
     assert backend.events[-1][0] == "button" and backend.events[-1][2] == "up"
     assert cc.held_inputs == {"keys": [], "buttons": []}
+
+
+def test_motor_names():
+    from computer_control.motor import make_motor
+    assert isinstance(make_motor("advance-movement"), AdvancedMotor)
+    assert make_motor("advance-movement").name == "advance-movement"
+    assert isinstance(make_motor("direct"), DirectMotor)
+    with pytest.raises(ValueError):
+        make_motor("human")

@@ -1,4 +1,4 @@
-"""Human-like motor demo: moves the real pointer between a few points and prints the kinematics.
+"""Advanced-movement demo: moves the real pointer between a few points and prints the kinematics.
 
 Press Ctrl+Shift+P to stop at any time. Nothing is clicked.
 """

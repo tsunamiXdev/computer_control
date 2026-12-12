@@ -26,7 +26,7 @@ Motor layer
 -----------
 Pointer and keyboard routes do not send input directly: the ``motor`` plans a timed sequence of
 events (see ``computer_control.motor``), the sequence is checked for valid ordering, then played.
-``motor="direct"`` (default) jumps straight to the target; ``motor="human"`` or a ``MotorProfile``
+``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"`` or a ``MotorProfile``
 moves, clicks and types like one person for the whole session.
 """
 
@@ -145,7 +145,7 @@ class Controller:
         self.min_actionable = min_actionable
         self.settle_seconds = settle_seconds
         self.type_interval = type_interval
-        # How pointer and keyboard input is shaped: "direct", "human", a MotorProfile or a Motor.
+        # How pointer and keyboard input is shaped: "direct", "advance-movement", a MotorProfile or a Motor.
         self.motor: Motor = make_motor(motor, type_interval=type_interval)
         self._deadline: Deadline | None = None
         self.last_timeline: Timeline | None = None

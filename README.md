@@ -26,7 +26,7 @@ computer_control
 ├── Observation         screenshot + accessibility tree + visual elements, one coordinate frame
 ├── backends/           Backend ABC; windows.py, macos.py, fake.py
 ├── vision.py           VisualDetector protocol, OcrDetector, tree/visual merge
-├── motor/              how input is shaped: MotorProfile, DirectMotor / HumanMotor, timelines,
+├── motor/              how input is shaped: MotorProfile, DirectMotor / AdvancedMotor, timelines,
 │                       event-order validator, player, kinematics
 ├── metrics/            measurement framework: recordings, motion features, descriptive reports
 ├── killswitch.py       Ctrl+Shift+P emergency stop
@@ -83,7 +83,7 @@ Every action returns an `ActionResult` naming the route that delivered it and an
 failed first; `cc.log` keeps them all. Errors carry stable codes (`STALE_OBSERVATION`,
 `UNSUPPORTED`, `ALL_ROUTES_FAILED`...).
 
-## Motor layer: human-like input
+## Motor layer: advanced movement
 
 Perception decides *what* to act on; the motor layer decides *how the hand moves*. Every pointer
 and keyboard route asks the controller's motor for a timed plan, checks it, then plays it.
@@ -93,12 +93,16 @@ from computer_control import Controller
 from computer_control.motor import MotorProfile
 
 profile = MotorProfile.sample(seed=7)            # one simulated person, fixed for the session
-with Controller(motor=profile) as cc:            # or motor="human" for a random person
+with Controller(motor=profile) as cc:            # or motor="advance-movement" for a random profile
     obs = cc.observe()
     cc.click(obs.find("OK")[0].id)
 ```
 
 * `motor="direct"` (default): the original exact, instant input.
+* Where it applies: every pointer and keyboard route, so all actions in `pixel` action mode, and
+  in `hybrid` mode the actions that go through the pointer or keyboard (no accessibility action,
+  or the accessibility route failed). `background` mode sends no pointer or keyboard input, so
+  the motor layer is never used there.
 * **Movement:** superposed minimum-jerk submovements (Flash & Hogan 1985; Meyer et al. 1988):
   a slightly bowed ballistic reach that usually lands a little short, then a small correction.
   Duration follows Fitts's law, MT = a + b·log2(D/W + 1), with W measured along the approach
@@ -127,7 +131,7 @@ from computer_control.backends import default_backend
 from computer_control.metrics import RecordingBackend, save, summarize
 
 rec = RecordingBackend(default_backend())          # logs every primitive with its send time
-with Controller(rec, motor="human") as cc:
+with Controller(rec, motor="advance-movement") as cc:
     ...                                            # any actions
 save(rec.records, "session.jsonl")
 print(summarize(rec.records, targets=cc.click_targets).to_markdown())

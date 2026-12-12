@@ -14,9 +14,9 @@ physically and logically valid sequence, and ``play`` performs them on a backend
 from .events import Event, Timeline, validate
 from .kinematics import Kinematics, kinematics
 from .laws import fitts_id, fitts_time, hick_time, min_jerk
-from .motors import Aim, DirectMotor, HumanMotor, Motor, make_motor
+from .motors import Aim, DirectMotor, AdvancedMotor, Motor, make_motor
 from .player import play
 from .profile import MotorProfile
 
-__all__ = ["Aim", "DirectMotor", "Event", "HumanMotor", "Kinematics", "Motor", "MotorProfile", "Timeline",
+__all__ = ["Aim", "DirectMotor", "Event", "AdvancedMotor", "Kinematics", "Motor", "MotorProfile", "Timeline",
            "fitts_id", "fitts_time", "hick_time", "kinematics", "make_motor", "min_jerk", "play", "validate"]

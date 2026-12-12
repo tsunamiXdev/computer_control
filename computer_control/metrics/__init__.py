@@ -6,7 +6,7 @@ and report their distributions.
     from computer_control.metrics import RecordingBackend, summarize
 
     rec = RecordingBackend(default_backend())
-    with Controller(rec, motor="human") as cc:
+    with Controller(rec, motor="advance-movement") as cc:
         ...                                   # any actions
     report = summarize(rec.records, targets=cc.click_targets)
     print(report.to_markdown())

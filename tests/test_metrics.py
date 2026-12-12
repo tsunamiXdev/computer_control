@@ -9,7 +9,7 @@ from computer_control.accessibility import Element
 from computer_control.backends import FakeBackend
 from computer_control.metrics import (Dist, Record, RecordingBackend, clicks, from_timeline, keys, load,
                                       movement_features, ordering, save, scrolling, split_movements, summarize)
-from computer_control.motor import Aim, DirectMotor, HumanMotor, MotorProfile, Timeline
+from computer_control.motor import Aim, DirectMotor, AdvancedMotor, MotorProfile, Timeline
 
 L = MouseButton.LEFT
 
@@ -97,8 +97,8 @@ def test_dist_summary():
 
 
 # ------------------------------------------------------------------ end to end
-def human_session(seed=3, n=30):
-    m = HumanMotor(MotorProfile.sample(seed))
+def advanced_session(seed=3, n=30):
+    m = AdvancedMotor(MotorProfile.sample(seed))
     r = random.Random(seed)
     tl, pos, rects = Timeline(), (640.0, 400.0), []
     for _ in range(n):
@@ -112,8 +112,8 @@ def human_session(seed=3, n=30):
     return m, from_timeline(tl, start=(640.0, 400.0)), rects
 
 
-def test_report_on_a_planned_human_session(tmp_path):
-    m, recs, rects = human_session()
+def test_report_on_a_planned_advanced_session(tmp_path):
+    m, recs, rects = advanced_session()
     rep = summarize(recs, targets=rects)
     assert rep.movements["count"] == 30 and rep.clicks["count"] == 30
     assert rep.clicks["outside_target"] == 0 and rep.ordering["problems"] == []

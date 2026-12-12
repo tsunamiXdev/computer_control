@@ -2,8 +2,8 @@
 
 * ``DirectMotor`` reproduces the original behaviour: jump to the exact center, press and release
   at once. Useful for fast scripts and tests.
-* ``HumanMotor`` follows one ``MotorProfile``: Fitts-timed minimum-jerk reaches with curvature
-  and corrective submovements, off-center landing points inside the target, human click, key and
+* ``AdvancedMotor`` follows one ``MotorProfile``: Fitts-timed minimum-jerk reaches with curvature
+  and corrective submovements, off-center landing points inside the target, human-range click, key and
   wheel timing, and optional Hick-Hyman thinking pauses.
 
 Both only plan; ``player.play`` sends a timeline to a backend.
@@ -133,11 +133,11 @@ class DirectMotor(Motor):
         return Timeline([Event(0.0, TEXT, text=text[i:i + 16]) for i in range(0, len(text), 16)])
 
 
-# ============================================================================== human
-class HumanMotor(Motor):
-    """Human-like input from one ``MotorProfile`` that stays fixed for the session."""
+# ============================================================================== advanced movement
+class AdvancedMotor(Motor):
+    """Advanced movement: input shaped by one ``MotorProfile`` that stays fixed for the session."""
 
-    name = "human"
+    name = "advance-movement"
 
     def __init__(self, profile: MotorProfile | None = None, *, rng: random.Random | None = None) -> None:
         self.profile = profile or MotorProfile()
@@ -238,16 +238,16 @@ class HumanMotor(Motor):
 
 
 def make_motor(spec: "Motor | MotorProfile | str | None", *, type_interval: float = 0.0) -> Motor:
-    """``"direct"`` / None, ``"human"``, a ``MotorProfile`` or a ready ``Motor``."""
+    """``"direct"`` / None, ``"advance-movement"``, a ``MotorProfile`` or a ready ``Motor``."""
     if isinstance(spec, Motor):
         return spec
     if isinstance(spec, MotorProfile):
-        return HumanMotor(spec)
+        return AdvancedMotor(spec)
     if spec is None or spec == "direct":
         return DirectMotor(type_interval)
-    if spec == "human":
-        return HumanMotor(MotorProfile.sample())
-    raise ValueError(f"unknown motor {spec!r}; use 'direct', 'human', a MotorProfile or a Motor")
+    if spec == "advance-movement":
+        return AdvancedMotor(MotorProfile.sample())
+    raise ValueError(f"unknown motor {spec!r}; use 'direct', 'advance-movement', a MotorProfile or a Motor")
 
 
-__all__ = ["Aim", "DirectMotor", "HumanMotor", "Motor", "make_motor"]
+__all__ = ["Aim", "DirectMotor", "AdvancedMotor", "Motor", "make_motor"]
