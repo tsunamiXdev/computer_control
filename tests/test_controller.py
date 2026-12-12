@@ -131,7 +131,7 @@ def test_double_click_modifiers_and_hotkey():
 
 def test_type_text_into_field_uses_set_value_then_keyboard():
     backend = fake()
-    cc = Controller(backend, settle_seconds=0)
+    cc = Controller(backend, "hybrid", settle_seconds=0)
     obs = cc.observe()
     field = obs.find("Search")[0]
     assert cc.type_text("dark", field.id).route == "accessibility"
@@ -259,3 +259,43 @@ def test_kill_switch_interrupts_drag_midway():
         cc.drag((0, 0), (500, 0), steps=50, duration=0.5)
     assert backend.events[-1] == ("button", "left", "up")
     assert sum(1 for e in backend.events if e[0] == "move") < 50
+
+
+def test_default_modes_are_hybrid_detection_and_pixel_action():
+    cc = Controller(fake(), settle_seconds=0, kill_switch=False)
+    assert cc.detection_mode is Mode.HYBRID and cc.action_mode is Mode.PIXEL
+    obs = cc.observe()
+    assert obs.tree is not None and obs.screenshot is not None          # hybrid perception
+    assert cc.click(obs.find("Display")[0].id).route == "pointer"        # pixel motor, no accessibility
+    both = Controller(fake(), "hybrid", kill_switch=False)
+    assert both.detection_mode is both.action_mode is Mode.HYBRID
+
+
+def test_set_mode_per_layer_and_settings():
+    from computer_control.errors import InvalidArgument
+    backend = fake()
+    cc = Controller(backend, settle_seconds=0, kill_switch=False)
+    assert cc.settings() == {"detection": "hybrid", "action": "pixel", "motor": "direct", "profile": None}
+    assert cc.set_mode("motor", "background")["action"] == "background"
+    assert cc.set_mode("perception", "pixel")["detection"] == "pixel"
+    s = cc.set_mode("both", Mode.HYBRID)
+    assert (s["detection"], s["action"]) == ("hybrid", "hybrid")
+    obs = cc.observe()
+    assert cc.click(obs.find("Display")[0].id).route == "accessibility"
+    cc.set_mode("action", "pixel")
+    obs = cc.observe()
+    assert cc.click(obs.find("Display")[0].id).route == "pointer"
+    for bad in [("eyes", "pixel"), ("action", "fast")]:
+        with pytest.raises(InvalidArgument):
+            cc.set_mode(*bad)
+
+
+def test_profile_commands_on_the_controller():
+    from computer_control.motor import AdvancedMotor, DirectMotor, list_profiles
+    cc = Controller(fake(), settle_seconds=0, kill_switch=False)
+    s = cc.create_profile("qa-1", seed=4)
+    assert s["motor"] == "advance-movement" and s["profile"] == "qa-1" and "qa-1" in list_profiles()
+    assert cc.create_profile("qa-2", use=False)["profile"] == "qa-1"
+    assert cc.load_profile("qa-2")["profile"] == "qa-2" and isinstance(cc.motor, AdvancedMotor)
+    assert cc.load_profile()["profile"] == "default"
+    assert cc.set_motor("direct")["motor"] == "direct" and isinstance(cc.motor, DirectMotor)

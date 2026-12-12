@@ -28,7 +28,7 @@ Motor layer
 -----------
 Pointer and keyboard routes do not send input directly: the ``motor`` plans a timed sequence of
 events (see ``computer_control.motor``), the sequence is checked for valid ordering, then played.
-``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"`` or a ``MotorProfile``
+``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"``, ``profile="name"`` or a ``MotorProfile``
 moves, clicks and types like one person for the whole session.
 """
 
@@ -84,6 +84,15 @@ ROUTE_FAMILY: dict[str, Mode | None] = {
 }
 
 
+DEFAULT_DETECTION = Mode.HYBRID   # perception layer
+DEFAULT_ACTION = Mode.PIXEL       # motor layer
+
+# Names accepted by Controller.set_mode for each layer.
+LAYERS = {"detection": "detection", "perception": "detection",
+          "action": "action", "motor": "action",
+          "both": "both", "all": "both"}
+
+
 def _call_with_timeout(fn: Callable[[], Any], timeout: float | Deadline | None) -> Any:
     """Run ``fn`` with a time limit. A ``Deadline`` can be extended while ``fn`` runs (the motor
     player adds the length of its plan) and is cancelled on timeout so playback stops."""
@@ -116,12 +125,13 @@ def _call_with_timeout(fn: Callable[[], Any], timeout: float | Deadline | None) 
 
 
 class Controller:
-    def __init__(self, backend: Backend | None = None, mode: Mode | str = Mode.HYBRID, *,
+    def __init__(self, backend: Backend | None = None, mode: Mode | str | None = None, *,
                  detection: Mode | str | None = None, action: Mode | str | None = None,
                  detector: VisualDetector | None = None, route_timeout: float | None = 5.0,
                  min_actionable: int = 3, settle_seconds: float = 0.05,
                  type_interval: float = 0.0, kill_switch: KillSwitch | bool = True,
-                 motor: Motor | MotorProfile | str | None = "direct") -> None:
+                 motor: Motor | MotorProfile | str | None = None,
+                 profile: MotorProfile | str | None = None) -> None:
         if backend is None:
             from .backends import default_backend
             backend = default_backend()
@@ -134,10 +144,11 @@ class Controller:
         self.kill_switch: KillSwitch | None = kill_switch or None
         self.raw_backend = backend
         self.backend = _GuardedBackend(backend, self.kill_switch) if self.kill_switch else backend
-        # Detection (reading the screen) and action (input) each have their own mode;
-        # ``mode`` sets both, ``detection`` / ``action`` override one side.
-        self.detection_mode = Mode(detection if detection is not None else mode)
-        self.action_mode = Mode(action if action is not None else mode)
+        # Detection (perception: reading the screen) and action (motor: input) each have their own
+        # mode. Defaults: detection hybrid, action pixel. ``mode`` sets both; ``detection`` /
+        # ``action`` override one side.
+        self.detection_mode = Mode(detection if detection is not None else mode if mode is not None else DEFAULT_DETECTION)
+        self.action_mode = Mode(action if action is not None else mode if mode is not None else DEFAULT_ACTION)
         if self.detection_mode is Mode.PIXEL and self.action_mode is Mode.BACKGROUND:
             import warnings
             warnings.warn("pixel detection finds no accessibility elements, so background actions "
@@ -147,8 +158,10 @@ class Controller:
         self.min_actionable = min_actionable
         self.settle_seconds = settle_seconds
         self.type_interval = type_interval
-        # How pointer and keyboard input is shaped: "direct", "advance-movement", a MotorProfile or a Motor.
-        self.motor: Motor = make_motor(motor, type_interval=type_interval)
+        # How pointer and keyboard input is shaped: "direct" (default), "advance-movement", a
+        # MotorProfile or a Motor. ``profile`` picks a saved profile by name (implies advance-movement);
+        # advance-movement without one uses the saved default profile.
+        self.motor: Motor = make_motor(motor, type_interval=type_interval, profile=profile)
         self._deadline: Deadline | None = None
         self.last_timeline: Timeline | None = None
         # Bounds each pointer press aimed at (None for a raw point), for metrics.summarize(targets=...)
@@ -186,6 +199,51 @@ class Controller:
     @property
     def capabilities(self):
         return self.backend.capabilities()
+
+    # ------------------------------------------------------------------ runtime settings
+    def set_mode(self, layer: str, mode: Mode | str) -> dict[str, Any]:
+        """Switch one layer's mode at runtime and return the new ``settings()``.
+
+        ``layer``: "detection" / "perception", "action" / "motor", or "both" / "all".
+        ``mode``: "background", "pixel" or "hybrid". Takes effect from the next observe() or
+        action; held keys and buttons stay held.
+        """
+        key = LAYERS.get(str(layer).lower())
+        if key is None:
+            raise InvalidArgument(f"unknown layer {layer!r}; use one of {sorted(LAYERS)}")
+        try:
+            new = Mode(mode)
+        except ValueError:
+            raise InvalidArgument(f"unknown mode {mode!r}; use {[m.value for m in Mode]}") from None
+        if key in ("detection", "both"):
+            self.detection_mode = new
+        if key in ("action", "both"):
+            self.action_mode = new
+        return self.settings()
+
+    def set_motor(self, motor: Motor | MotorProfile | str | None = "direct", *,
+                  profile: MotorProfile | str | None = None) -> dict[str, Any]:
+        """Switch how input is shaped: ``"direct"``, ``"advance-movement"`` (with ``profile``, a
+        saved profile's name, or the saved default), a ``MotorProfile`` or a ``Motor``."""
+        self.motor = make_motor(motor, type_interval=self.type_interval, profile=profile)
+        return self.settings()
+
+    def load_profile(self, name: str = "default") -> dict[str, Any]:
+        """Use the saved behavior profile ``name`` (advance-movement motor)."""
+        return self.set_motor("advance-movement", profile=name)
+
+    def create_profile(self, name: str, *, seed: int | None = None, overwrite: bool = False,
+                       use: bool = True, **overrides: Any) -> dict[str, Any]:
+        """Shuffle a new behavior profile, save it as ``name`` and, with ``use``, switch to it."""
+        from .motor.profiles import new_profile
+        new_profile(name, seed=seed, overwrite=overwrite, **overrides)
+        return self.load_profile(name) if use else self.settings()
+
+    def settings(self) -> dict[str, Any]:
+        """Current modes, motor and profile, as plain values (JSON-friendly)."""
+        motor = getattr(self.motor, "name", type(self.motor).__name__)
+        return {"detection": self.detection_mode.value, "action": self.action_mode.value, "motor": motor,
+                "profile": getattr(self.motor, "profile_name", None)}
 
     # ------------------------------------------------------------------ observation
     def observe(self, window_id: str | None = None, *, screenshot: bool = True, tree: bool = True,

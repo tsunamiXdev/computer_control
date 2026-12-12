@@ -4,7 +4,7 @@ Quick start::
 
     from computer_control import Controller, Mode
 
-    with Controller(mode=Mode.HYBRID) as cc:
+    with Controller() as cc:        # detection hybrid, action pixel; see cc.set_mode(...)
         obs = cc.observe()
         print(obs.describe())
         cc.click("e12")            # element id from the tree
@@ -25,6 +25,7 @@ from .errors import (AllRoutesFailed, ComputerControlError, ElementNotFound, Inv
                      ObservationRequired, PermissionMissing, RouteFailed, RouteTimeout,
                      StaleObservation, Unsupported)
 from .killswitch import EmergencyStop, KillSwitch, default_kill_switch
+from .motor import MotorProfile, default_profile, list_profiles, load_profile, new_profile, save_profile
 from .observation import Observation
 from .types import ActionResult, Capabilities, Mode, MouseButton, Rect, Screenshot, WindowInfo
 
@@ -41,5 +42,6 @@ __all__ = [
     "Controller", "Element", "EmergencyStop", "KillSwitch", "default_kill_switch", "ElementNotFound", "InvalidArgument", "Mode", "MouseButton", "Observation",
     "ObservationRequired", "PermissionMissing", "Rect", "RouteFailed", "RouteTimeout", "Screenshot",
     "StaleObservation", "Unsupported", "WindowInfo",
+    "MotorProfile", "default_profile", "list_profiles", "load_profile", "new_profile", "save_profile",
 ]
 __version__ = "0.1.0"

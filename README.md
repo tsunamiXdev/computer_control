@@ -43,12 +43,28 @@ the screen) and **action** (pointer and keyboard operations).
 |---|---|---|
 | `background` | accessibility tree only, no screenshot | accessibility actions only (press, toggle, set value, select, expand) |
 | `pixel` | screenshot plus visual detection, no tree | real mouse and keyboard only |
-| `hybrid` (default) | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+| `hybrid` | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+
+Defaults: **detection `hybrid`, action `pixel`** (see, then act with the real mouse and keyboard).
 
 ```python
+Controller()                                           # detection hybrid, action pixel
 Controller(mode="hybrid")                              # both halves hybrid
 Controller(detection="background", action="hybrid")    # read via accessibility, act hybrid
 ```
+
+### Runtime commands
+
+```python
+cc.set_mode("action", "hybrid")        # layer: detection|perception, action|motor, both|all
+cc.set_mode("perception", "background")
+cc.set_motor("advance-movement")       # or "direct"; profile=... picks a saved profile
+cc.create_profile("qa-1")              # shuffle + save a behavior profile, and switch to it
+cc.load_profile("qa-1")                # switch to a saved profile ("default" if no name)
+cc.settings()                          # {"detection": ..., "action": ..., "motor": ..., "profile": ...}
+```
+
+Each command returns `settings()`. A mode change applies from the next `observe()` or action.
 
 With background detection there is no screenshot, so targets are element ids; pixel actions click
 an element at the centre of its bounds. Pixel detection with background action is allowed but warns,
@@ -92,13 +108,30 @@ and keyboard route asks the controller's motor for a timed plan, checks it, then
 from computer_control import Controller
 from computer_control.motor import MotorProfile
 
-profile = MotorProfile.sample(seed=7)            # one simulated person, fixed for the session
-with Controller(motor=profile) as cc:            # or motor="advance-movement" for a random profile
+profile = MotorProfile.sample(seed=7)            # a reproducible profile built in code
+with Controller(motor=profile) as cc:            # or motor="advance-movement" for the saved default
     obs = cc.observe()
     cc.click(obs.find("OK")[0].id)
 ```
 
 * `motor="direct"` (default): the original exact, instant input.
+* **Saved behavior profiles.** A profile is one consistent set of operating habits; each action
+  varies around it (jitter), but the habits stay the same across sessions because it is saved:
+
+  ```python
+  from computer_control import Controller, new_profile, load_profile, list_profiles
+
+  Controller(motor="advance-movement")        # loads the saved "default" profile (created on first use)
+  new_profile("careful", think=True)          # shuffle a new profile and save it by name
+  Controller(profile="careful")               # same as motor="advance-movement" with load_profile("careful")
+  load_profile("careful")                     # the MotorProfile itself; list_profiles() lists names
+  ```
+
+  Profiles are JSON files in a per-user folder, outside the repository: macOS
+  `~/Library/Application Support/computer_control/profiles`, Windows
+  `%APPDATA%\computer_control\profiles` (set `COMPUTER_CONTROL_HOME` to move it). From a shell:
+  `python -m computer_control.motor list | new NAME [--seed N] [--think] | show NAME | path`.
+  `new_profile` never replaces an existing name unless `overwrite=True`.
 * Where it applies: every pointer and keyboard route, so all actions in `pixel` action mode, and
   in `hybrid` mode the actions that go through the pointer or keyboard (no accessibility action,
   or the accessibility route failed). `background` mode sends no pointer or keyboard input, so
