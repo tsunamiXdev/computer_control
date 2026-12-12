@@ -92,13 +92,30 @@ and keyboard route asks the controller's motor for a timed plan, checks it, then
 from computer_control import Controller
 from computer_control.motor import MotorProfile
 
-profile = MotorProfile.sample(seed=7)            # one simulated person, fixed for the session
-with Controller(motor=profile) as cc:            # or motor="advance-movement" for a random profile
+profile = MotorProfile.sample(seed=7)            # a reproducible profile built in code
+with Controller(motor=profile) as cc:            # or motor="advance-movement" for the saved default
     obs = cc.observe()
     cc.click(obs.find("OK")[0].id)
 ```
 
 * `motor="direct"` (default): the original exact, instant input.
+* **Saved behavior profiles.** A profile is one consistent set of operating habits; each action
+  varies around it (jitter), but the habits stay the same across sessions because it is saved:
+
+  ```python
+  from computer_control import Controller, new_profile, load_profile, list_profiles
+
+  Controller(motor="advance-movement")        # loads the saved "default" profile (created on first use)
+  new_profile("careful", think=True)          # shuffle a new profile and save it by name
+  Controller(profile="careful")               # same as motor="advance-movement" with load_profile("careful")
+  load_profile("careful")                     # the MotorProfile itself; list_profiles() lists names
+  ```
+
+  Profiles are JSON files in a per-user folder, outside the repository: macOS
+  `~/Library/Application Support/computer_control/profiles`, Windows
+  `%APPDATA%\computer_control\profiles` (set `COMPUTER_CONTROL_HOME` to move it). From a shell:
+  `python -m computer_control.motor list | new NAME [--seed N] [--think] | show NAME | path`.
+  `new_profile` never replaces an existing name unless `overwrite=True`.
 * Where it applies: every pointer and keyboard route, so all actions in `pixel` action mode, and
   in `hybrid` mode the actions that go through the pointer or keyboard (no accessibility action,
   or the accessibility route failed). `background` mode sends no pointer or keyboard input, so

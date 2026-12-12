@@ -28,7 +28,7 @@ Motor layer
 -----------
 Pointer and keyboard routes do not send input directly: the ``motor`` plans a timed sequence of
 events (see ``computer_control.motor``), the sequence is checked for valid ordering, then played.
-``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"`` or a ``MotorProfile``
+``motor="direct"`` (default) jumps straight to the target; ``motor="advance-movement"``, ``profile="name"`` or a ``MotorProfile``
 moves, clicks and types like one person for the whole session.
 """
 
@@ -121,7 +121,8 @@ class Controller:
                  detector: VisualDetector | None = None, route_timeout: float | None = 5.0,
                  min_actionable: int = 3, settle_seconds: float = 0.05,
                  type_interval: float = 0.0, kill_switch: KillSwitch | bool = True,
-                 motor: Motor | MotorProfile | str | None = "direct") -> None:
+                 motor: Motor | MotorProfile | str | None = None,
+                 profile: MotorProfile | str | None = None) -> None:
         if backend is None:
             from .backends import default_backend
             backend = default_backend()
@@ -147,8 +148,10 @@ class Controller:
         self.min_actionable = min_actionable
         self.settle_seconds = settle_seconds
         self.type_interval = type_interval
-        # How pointer and keyboard input is shaped: "direct", "advance-movement", a MotorProfile or a Motor.
-        self.motor: Motor = make_motor(motor, type_interval=type_interval)
+        # How pointer and keyboard input is shaped: "direct" (default), "advance-movement", a
+        # MotorProfile or a Motor. ``profile`` picks a saved profile by name (implies advance-movement);
+        # advance-movement without one uses the saved default profile.
+        self.motor: Motor = make_motor(motor, type_interval=type_interval, profile=profile)
         self._deadline: Deadline | None = None
         self.last_timeline: Timeline | None = None
         # Bounds each pointer press aimed at (None for a raw point), for metrics.summarize(targets=...)

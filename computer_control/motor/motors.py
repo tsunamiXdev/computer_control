@@ -15,6 +15,7 @@ import random
 from dataclasses import dataclass
 from typing import Sequence
 
+from ..errors import InvalidArgument
 from ..types import MouseButton, Rect
 from . import aim as aiming
 from .events import DOWN, KEY_DOWN, KEY_UP, MOVE, SCROLL, TEXT, UP, Event, Timeline
@@ -237,16 +238,30 @@ class AdvancedMotor(Motor):
         return Timeline(events)
 
 
-def make_motor(spec: "Motor | MotorProfile | str | None", *, type_interval: float = 0.0) -> Motor:
-    """``"direct"`` / None, ``"advance-movement"``, a ``MotorProfile`` or a ready ``Motor``."""
+def make_motor(spec: "Motor | MotorProfile | str | None", *, type_interval: float = 0.0,
+               profile: "MotorProfile | str | None" = None) -> Motor:
+    """Build a motor.
+
+    * ``"direct"``: exact, instant input. ``None`` means direct unless a ``profile`` is given.
+    * ``"advance-movement"``: the advanced motor with ``profile``: a ``MotorProfile``, the name of
+      a saved profile, or None for the saved default profile (created on first use). Each session
+      gets fresh per-action jitter around the profile's habits.
+    * a ``MotorProfile``: the advanced motor, reproducible from the profile's seed.
+    * a ready ``Motor``: used as is.
+    """
     if isinstance(spec, Motor):
         return spec
     if isinstance(spec, MotorProfile):
         return AdvancedMotor(spec)
+    if spec is None and profile is not None:
+        spec = "advance-movement"
     if spec is None or spec == "direct":
+        if profile is not None:
+            raise InvalidArgument("a profile only applies to motor='advance-movement'")
         return DirectMotor(type_interval)
     if spec == "advance-movement":
-        return AdvancedMotor(MotorProfile.sample())
+        from .profiles import resolve
+        return AdvancedMotor(resolve(profile), rng=random.Random())
     raise ValueError(f"unknown motor {spec!r}; use 'direct', 'advance-movement', a MotorProfile or a Motor")
 
 
