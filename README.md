@@ -28,6 +28,7 @@ computer_control
 ├── vision.py           VisualDetector protocol, OcrDetector, tree/visual merge
 ├── motor/              how input is shaped: MotorProfile, DirectMotor / HumanMotor, timelines,
 │                       event-order validator, player, kinematics
+├── metrics/            measurement framework: recordings, motion features, descriptive reports
 ├── killswitch.py       Ctrl+Shift+P emergency stop
 ├── generation/         GenerationAdapter ABC; DeepSeekAdapter (default), AnthropicAdapter, ScriptedAdapter
 └── agent.py            natural-language observe → act → verify loop
@@ -112,6 +113,37 @@ with Controller(motor=profile) as cc:            # or motor="human" for a random
   wheel cadence come from the profile; see `motor/profile.py` for every field.
 * The route time limit is extended by each plan's own length, and Ctrl+Shift+P stops a plan
   between two samples and releases anything it pressed.
+
+## Measuring motion: `computer_control.metrics`
+
+A measurement framework for the input CCM produces. It records input, extracts features and
+reports their distributions. It describes; it does not score or judge "human or not", and no
+human data is collected, so the numbers have no ground truth behind them. Published human
+values appear in reports as literature context only.
+
+```python
+from computer_control import Controller
+from computer_control.backends import default_backend
+from computer_control.metrics import RecordingBackend, save, summarize
+
+rec = RecordingBackend(default_backend())          # logs every primitive with its send time
+with Controller(rec, motor="human") as cc:
+    ...                                            # any actions
+save(rec.records, "session.jsonl")
+print(summarize(rec.records, targets=cc.click_targets).to_markdown())
+```
+
+`from_timeline(cc.last_timeline)` measures a plan without running it, and
+`python -m computer_control.metrics session.jsonl [--json]` reports a saved recording.
+
+| group | features |
+|---|---|
+| movements | duration, distance, path length, straightness, max deviation, peak/mean speed, speed CV, time to peak, end ratio (braking), submovements, log dimensionless jerk, turn mean and entropy, curvature entropy, fast turns, micro-structure energy, tremor RMS, teleports, periodicity |
+| clicks | hold, dwell, multi-click gap, travel while down, pre-press speed, landing offset from the target center (px and share of size), zero-duration clicks |
+| Fitts | index of difficulty, movement time, throughput, MT-vs-ID regression (clicks with known targets) |
+| keyboard | hold, flight, inter-key interval, rhythm entropy, interval CV, multi-character events |
+| scrolling | notch interval, notches per burst, pauses, reversals, step sizes |
+| ordering | impossible steps, zero-time pairs, simultaneous events, smallest gap, drags, inputs held at the end |
 
 ## Emergency stop: Ctrl+Shift+P
 

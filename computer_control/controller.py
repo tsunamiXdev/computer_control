@@ -149,6 +149,8 @@ class Controller:
         self.motor: Motor = make_motor(motor, type_interval=type_interval)
         self._deadline: Deadline | None = None
         self.last_timeline: Timeline | None = None
+        # Bounds each pointer press aimed at (None for a raw point), for metrics.summarize(targets=...)
+        self.click_targets: list[Rect | None] = []
         self.observation: Observation | None = None
         self.log: list[ActionResult] = []
         self._serial = 0
@@ -388,7 +390,12 @@ class Controller:
 
     def _pointer_click(self, aim: Aim, button: MouseButton, count: int,
                        modifiers: Sequence[str], hold_ms: int) -> None:
-        self._play(self.motor.click(self._start(), aim, button, count, modifiers, hold_ms))
+        self._play(self._plan_click(aim, button, count, modifiers, hold_ms))
+
+    def _plan_click(self, aim: Aim, button: MouseButton = MouseButton.LEFT, count: int = 1,
+                    modifiers: Sequence[str] = (), hold_ms: int = 0) -> Timeline:
+        self.click_targets.extend([aim.rect] * count)
+        return self.motor.click(self._start(), aim, button, count, modifiers, hold_ms)
 
     # ------------------------------------------------------------------ mouse actions
     def click(self, target: Target, *, button: MouseButton | str = MouseButton.LEFT, count: int = 1,
@@ -543,7 +550,7 @@ class Controller:
             def keyboard(el: Element | None) -> None:
                 plan = Timeline()
                 if target is not None:
-                    plan = self.motor.click(self._start(), self._aim(el, target), MouseButton.LEFT)
+                    plan = self._plan_click(self._aim(el, target))
                 plan = plan.then(self.motor.type(text), gap=self.motor.think(1) if plan.events else 0.0)
                 self._play(plan)
             routes.append(("keyboard", keyboard))
@@ -576,7 +583,7 @@ class Controller:
                 current = el or element
                 if current.bounds is None:
                     raise Unsupported("target has no on-screen bounds to focus")
-                plan = self.motor.click(self._start(), Aim(current.bounds.center, current.bounds), MouseButton.LEFT)
+                plan = self._plan_click(Aim(current.bounds.center, current.bounds))
                 plan = plan.then(self.motor.press("a", [select_all]), gap=self.motor.think(1))
                 plan = plan.then(self.motor.type(value), gap=self.motor.think(1))
                 self._play(plan)
