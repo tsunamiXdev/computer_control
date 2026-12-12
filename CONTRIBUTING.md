@@ -97,7 +97,7 @@ Never push directly to `main`, and never force-push `main`.
 ## Tests
 
 ```sh
-pip install -e ".[dev,deepseek,anthropic]"
+pip install -e ".[dev,deepseek,anthropic,mcp]"
 pytest -q
 ```
 

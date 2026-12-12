@@ -12,6 +12,7 @@ Design notes and the DeepSeek Harness analysis it builds on: see the project's
 pip install -e ".[macos,deepseek]"      # macOS
 pip install -e ".[windows,deepseek]"    # Windows
 pip install -e ".[dev]" && pytest       # tests (run anywhere, no desktop needed)
+pip install -e ".[macos,deepseek,mcp]"  # add the MCP server (see "MCP server" below)
 ```
 
 macOS: grant **Accessibility** and **Screen Recording** to the app that runs Python (Terminal,
@@ -237,6 +238,83 @@ class MyAdapter(GenerationAdapter):
 Subclass `backends.base.Backend` and implement the primitives (`mouse_move`, `mouse_button`,
 `scroll`, `key`, `screenshot`...). Accessibility methods are optional; without them the
 backend works in pixel mode.
+
+## MCP server
+
+CCM ships as an MCP server, so Claude Code, Claude Desktop or any MCP client can observe the screen
+and drive the mouse, keyboard and apps through it. It runs on stdio:
+
+```sh
+pip install -e ".[macos,deepseek,mcp]"        # Windows: ".[windows,deepseek,mcp]"
+python -m computer_control.mcp --help         # also installed as the `computer-control-mcp` command
+```
+
+### Register it
+
+Use the Python of the environment you installed into (the `.venv` in the repo), with a full path.
+
+**Claude Code** (`--scope user` makes it available in every project):
+
+```sh
+# macOS
+claude mcp add --scope user ccm -- /path/to/repo/.venv/bin/python -m computer_control.mcp --env-file /path/to/repo/.env
+# Windows (PowerShell)
+claude mcp add --scope user ccm -- D:\path\to\repo\.venv\Scripts\python.exe -m computer_control.mcp --env-file D:\path\to\repo\.env
+```
+
+Check it with `claude mcp list`, or `/mcp` inside Claude Code.
+
+**Claude Desktop**: add it to `claude_desktop_config.json` (Settings > Developer > Edit Config;
+macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`), then restart
+Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "ccm": {
+      "command": "/path/to/repo/.venv/bin/python",
+      "args": ["-m", "computer_control.mcp", "--env-file", "/path/to/repo/.env"]
+    }
+  }
+}
+```
+
+On Windows use `"D:\\path\\to\\repo\\.venv\\Scripts\\python.exe"` (JSON needs doubled backslashes).
+
+macOS permissions belong to the app that starts the server: grant **Accessibility** and **Screen
+Recording** to Claude Desktop, or to the terminal that runs Claude Code, then restart it.
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `--mode`, `--detection`, `--action` | starting modes (default: detection `hybrid`, action `pixel`) |
+| `--motor direct\|advance-movement`, `--profile NAME` | starting motor and saved behavior profile |
+| `--env-file PATH` | `.env` with `DEEPSEEK_API_KEY` etc. for `run_task` (default: nearest `.env` from the working directory) |
+| `--no-agent` | don't offer `run_task` |
+| `--max-image-edge N` | shrink screenshots to N pixels on the long edge before sending (default 1568; 0 = full size) |
+| `--backend fake` | record input instead of sending it, to try the server safely |
+
+### Tools
+
+| Group | Tools |
+|---|---|
+| Status and screen | `get_status`, `observe` (text tree + screenshot), `list_windows`, `cursor_position`, `screen_size` |
+| Pointer | `click` (count 1-3, button, modifiers), `hover`, `drag`, `scroll`, `mouse_down`, `mouse_up` |
+| Keyboard | `type_text`, `press`, `hotkey`, `key_down`, `key_up`, `paste` |
+| Accessibility | `set_value`, `invoke` |
+| Apps and windows | `open_app`, `focus_window`, `wait` |
+| Modes | `set_mode(layer, mode)`: layer `detection`/`perception`, `action`/`motor` or `both`; mode `background`/`pixel`/`hybrid` |
+| Motor and profiles | `set_motor`, `list_profiles`, `show_profile`, `create_profile`, `load_profile` |
+| Natural language | `run_task(goal)`: CCM's own agent (DeepSeek by default) plans and runs the whole task |
+
+Targets are element ids from the latest `observe` (`e12`, `v3`), or `x`/`y` in pixels of the
+latest `observe` image (the server maps them back if it shrank the image). Mode rules are the
+library's: fallback across routes only in hybrid action mode.
+
+**Emergency stop:** the Ctrl+Shift+P listener runs for the server's whole life. Once pressed, every
+tool except `get_status` fails with `EMERGENCY_STOP` and there is deliberately no tool to undo it:
+restart the server (`/mcp` > reconnect in Claude Code, or restart Claude Desktop) to resume.
 
 ## Contributing
 
