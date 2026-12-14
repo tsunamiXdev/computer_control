@@ -301,7 +301,7 @@ claude mcp add --scope user ccm -- D:\path\to\repo\.venv\Scripts\python.exe -m c
 Check it with `claude mcp list`, or `/mcp` inside Claude Code.
 
 **Claude Desktop**: add it to `claude_desktop_config.json` (Settings > Developer > Edit Config;
-macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`, Linux `~/.config/Claude/`), then restart
+macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`), then restart
 Claude Desktop:
 
 ```json
@@ -319,6 +319,13 @@ On Windows use `"D:\\path\\to\\repo\\.venv\\Scripts\\python.exe"` (JSON needs do
 
 macOS permissions belong to the app that starts the server: grant **Accessibility** and **Screen
 Recording** to Claude Desktop, or to the terminal that runs Claude Code, then restart it.
+
+On Linux, Claude Code is the supported client (register it with the `claude mcp add` line above).
+Claude Desktop has no official Linux build; community builds read `~/.config/Claude/claude_desktop_config.json`.
+The server needs the desktop session's environment (`DISPLAY` or `WAYLAND_DISPLAY`, and
+`DBUS_SESSION_BUS_ADDRESS` for AT-SPI), which it inherits when the client starts from that session.
+Install into a venv made with `--system-site-packages` so the AT-SPI bindings from apt are visible
+(see "Linux" above); on Wayland the uinput and `/dev/input` access described there applies too.
 
 ### Options
 
