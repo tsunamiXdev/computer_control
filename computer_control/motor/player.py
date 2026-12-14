@@ -62,14 +62,16 @@ def play(timeline: Timeline, backend: Any, raw_backend: Any | None = None, *, ki
                 pressed.append(("button", (MouseButton(e.button), e.click_count)))
             elif e.kind == UP:
                 b = MouseButton(e.button)
-                _forget(pressed, "button", lambda v: v[0] is b)
+                # Forget the press only once the release went out: if the emergency stop blocks the
+                # release, the cleanup below still has to send it through the raw backend.
                 backend.mouse_button(b, False, click_count=e.click_count)
+                _forget(pressed, "button", lambda v: v[0] is b)
             elif e.kind == KEY_DOWN:
                 backend.key(e.key, True)
                 pressed.append(("key", e.key))
             elif e.kind == KEY_UP:
-                _forget(pressed, "key", lambda v: v == e.key)
                 backend.key(e.key, False)
+                _forget(pressed, "key", lambda v: v == e.key)
             elif e.kind == SCROLL:
                 backend.scroll(e.dx, e.dy)
             elif e.kind == TEXT:
