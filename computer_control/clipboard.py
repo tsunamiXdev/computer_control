@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
+
+from .errors import Unsupported
 
 
 def set_clipboard(text: str) -> None:
@@ -12,7 +16,23 @@ def set_clipboard(text: str) -> None:
     elif sys.platform == "win32":
         _set_windows(text)
     else:
-        subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8"), check=True)
+        _set_linux(text)
+
+
+def _set_linux(text: str) -> None:
+    """Wayland: wl-copy. X11: xclip or xsel. These tools fork a process that keeps serving the
+    clipboard, so stdout/stderr go to /dev/null: a pipe would keep run() waiting for that child."""
+    candidates = []
+    if os.environ.get("WAYLAND_DISPLAY"):
+        candidates.append(["wl-copy"])
+    if os.environ.get("DISPLAY"):
+        candidates += [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
+    for command in candidates:
+        if shutil.which(command[0]):
+            subprocess.run(command, input=text.encode("utf-8"), check=True, timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+    raise Unsupported("paste needs a clipboard tool: install wl-clipboard (Wayland) or xclip/xsel (X11)")
 
 
 def _set_windows(text: str) -> None:

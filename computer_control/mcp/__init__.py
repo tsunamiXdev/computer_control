@@ -1,7 +1,7 @@
 """computer_control as an MCP server (stdio), so Claude Code, Claude Desktop or any MCP client can
 observe the screen and drive the mouse, keyboard and apps through CCM.
 
-    pip install "computer_control[mcp,macos]"     # or [mcp,windows]
+    pip install "computer_control[mcp,macos]"     # or [mcp,windows] / [mcp,linux]
     python -m computer_control.mcp                  # stdio transport
 
 Options (``python -m computer_control.mcp --help``): starting modes, motor and profile, the .env

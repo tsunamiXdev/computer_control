@@ -139,7 +139,7 @@ class Controller:
         # backends), a KillSwitch uses that one, False disables it.
         if kill_switch is True:
             kill_switch = default_kill_switch()
-            if backend.capabilities().platform in ("windows", "macos"):
+            if backend.capabilities().platform in ("windows", "macos", "linux"):
                 kill_switch.start()
         self.kill_switch: KillSwitch | None = kill_switch or None
         self.raw_backend = backend

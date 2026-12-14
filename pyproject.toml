@@ -12,6 +12,7 @@ dependencies = ["pillow>=10"]
 
 [project.optional-dependencies]
 windows = ["mss>=9", "uiautomation>=2.0"]
+linux = ["mss>=9", "python-xlib>=0.33"]
 macos = ["mss>=9", "pyobjc-framework-Quartz>=10", "pyobjc-framework-ApplicationServices>=10", "pyobjc-framework-Cocoa>=10"]
 deepseek = ["openai>=1.40"]
 anthropic = ["anthropic>=2.18"]
