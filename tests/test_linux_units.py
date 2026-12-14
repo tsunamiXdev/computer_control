@@ -61,7 +61,8 @@ def test_x11_keysyms():
     assert keysym_for("f12") == 0xFFC9
 
 
-def test_uinput_tables_and_structs():
+@linux
+def test_uinput_tables_and_structs():  # _uinput imports fcntl, which Windows lacks
     from computer_control.backends import _uinput as u
     assert u.USER_DEV.size == 1116  # sizeof(struct uinput_user_dev)
     assert u.char_key("a") == (30, False)
