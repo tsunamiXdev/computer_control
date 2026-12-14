@@ -11,6 +11,7 @@ Design notes and the DeepSeek Harness analysis it builds on: see the project's
 ```sh
 pip install -e ".[macos,deepseek]"      # macOS
 pip install -e ".[windows,deepseek]"    # Windows
+pip install -e ".[linux,deepseek]"      # Linux (see "Linux" below for the system packages)
 pip install -e ".[dev]" && pytest       # tests (run anywhere, no desktop needed)
 pip install -e ".[macos,deepseek,mcp]"  # add the MCP server (see "MCP server" below)
 ```
@@ -19,13 +20,45 @@ macOS: grant **Accessibility** and **Screen Recording** to the app that runs Pyt
 iTerm, VS Code) in System Settings > Privacy & Security, then restart that app.
 `MacOSBackend.request_permissions()` shows the prompts.
 
+## Linux
+
+`LinuxBackend` picks the session from `XDG_SESSION_TYPE` (or `WAYLAND_DISPLAY` / `DISPLAY`);
+`LinuxBackend(session="x11" | "wayland")` forces one.
+
+```sh
+# Debian/Ubuntu: AT-SPI accessibility comes from the distribution, not pip
+sudo apt install python3-gi gir1.2-atspi-2.0 xclip        # Wayland: wl-clipboard instead of xclip
+python3 -m venv --system-site-packages .venv && . .venv/bin/activate
+pip install -e ".[linux,deepseek]"
+python examples/linux_smoke_test.py --no-agent           # real-desktop check, writes smoke_report_linux.md
+```
+
+| Layer | X11 | Wayland |
+|---|---|---|
+| Pointer and keyboard | XTEST (python-xlib): real cursor; any character, by remapping a spare keycode when the layout lacks it | `/dev/uinput` virtual keyboard + absolute pointer; needs write access; US-layout typing (use `paste` for other characters); cursor position is the last one sent |
+| Screenshots | `mss` | `grim` (Sway, Hyprland), `gnome-screenshot` or `spectacle` (KDE) if installed |
+| Windows | EWMH list and activation (`_NET_ACTIVE_WINDOW`) | listed through AT-SPI; activating another app's window is not allowed by Wayland |
+| Accessibility | AT-SPI: press, toggle, set value, select, expand, focus | AT-SPI; element bounds may be window-relative, so pixel clicks on elements are X11-only |
+| Clipboard (`paste`) | `xclip` or `xsel` | `wl-copy` |
+| Ctrl+Shift+P stop | `XGrabKey` on the root window (reserved while running, like Windows) | reads `/dev/input/event*` (root or the `input` group); otherwise an XWayland grab that only fires while an X11 app is focused, with a warning |
+
+Wayland input access, once (then log out and in):
+
+```sh
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-ccm-uinput.rules
+sudo usermod -aG input "$USER"
+```
+
+Accessibility trees: GTK, GNOME and LibreOffice apps expose them by default. Qt apps need
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; Chromium and Electron apps need `--force-renderer-accessibility`.
+
 ## Layers
 
 ```
 computer_control
 ├── Controller          action API, input modes, routes, fallback, held-input cleanup
 ├── Observation         screenshot + accessibility tree + visual elements, one coordinate frame
-├── backends/           Backend ABC; windows.py, macos.py, fake.py
+├── backends/           Backend ABC; windows.py, macos.py, linux.py (+ _x11, _uinput, _atspi), fake.py
 ├── vision.py           VisualDetector protocol, OcrDetector, tree/visual merge
 ├── motor/              how input is shaped: MotorProfile, DirectMotor / AdvancedMotor, timelines,
 │                       event-order validator, player, kinematics
@@ -130,7 +163,8 @@ with Controller(motor=profile) as cc:            # or motor="advance-movement" f
 
   Profiles are JSON files in a per-user folder, outside the repository: macOS
   `~/Library/Application Support/computer_control/profiles`, Windows
-  `%APPDATA%\computer_control\profiles` (set `COMPUTER_CONTROL_HOME` to move it). From a shell:
+  `%APPDATA%\computer_control\profiles`, Linux `~/.config/computer_control/profiles` (set
+  `COMPUTER_CONTROL_HOME` to move it). From a shell:
   `python -m computer_control.motor list | new NAME [--seed N] [--think] | show NAME | path`.
   `new_profile` never replaces an existing name unless `overwrite=True`.
 * Where it applies: every pointer and keyboard route, so all actions in `pixel` action mode, and
@@ -193,6 +227,8 @@ buttons are released, long typing and drags stop midway, and the Agent ends its 
 * Windows: a `RegisterHotKey` listener (Ctrl+Shift+P is reserved for this while Python runs).
 * macOS: a listen-only event tap; needs the Accessibility permission. On macOS, press Control,
   not Command.
+* Linux X11: an `XGrabKey` on the root window (reserved while Python runs). Linux Wayland: reads
+  the keyboards in `/dev/input` (root or the `input` group), because Wayland has no global hotkeys.
 * `Controller(kill_switch=False)` turns it off; `kill_switch=KillSwitch()` gives a private switch
   (`trip()` stops it from code).
 
@@ -245,7 +281,7 @@ CCM ships as an MCP server, so Claude Code, Claude Desktop or any MCP client can
 and drive the mouse, keyboard and apps through it. It runs on stdio:
 
 ```sh
-pip install -e ".[macos,deepseek,mcp]"        # Windows: ".[windows,deepseek,mcp]"
+pip install -e ".[macos,deepseek,mcp]"        # Windows: ".[windows,deepseek,mcp]", Linux: ".[linux,deepseek,mcp]"
 python -m computer_control.mcp --help         # also installed as the `computer-control-mcp` command
 ```
 
@@ -256,7 +292,7 @@ Use the Python of the environment you installed into (the `.venv` in the repo), 
 **Claude Code** (`--scope user` makes it available in every project):
 
 ```sh
-# macOS
+# macOS and Linux
 claude mcp add --scope user ccm -- /path/to/repo/.venv/bin/python -m computer_control.mcp --env-file /path/to/repo/.env
 # Windows (PowerShell)
 claude mcp add --scope user ccm -- D:\path\to\repo\.venv\Scripts\python.exe -m computer_control.mcp --env-file D:\path\to\repo\.env
@@ -265,7 +301,7 @@ claude mcp add --scope user ccm -- D:\path\to\repo\.venv\Scripts\python.exe -m c
 Check it with `claude mcp list`, or `/mcp` inside Claude Code.
 
 **Claude Desktop**: add it to `claude_desktop_config.json` (Settings > Developer > Edit Config;
-macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`), then restart
+macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`, Linux `~/.config/Claude/`), then restart
 Claude Desktop:
 
 ```json
@@ -325,5 +361,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit convention (Conventional C
 - Core, agent loop and generation layer: covered by tests using `FakeBackend` and `ScriptedAdapter`.
 - `windows.py` and `macos.py`: written against the Win32/UI Automation and Quartz/AX APIs,
   **not yet run on real machines**.
+- `linux.py`: X11 tested end to end under Xvfb with openbox and AT-SPI, locally and in CI (the
+  `linux-desktop` job: pointer, keyboard incl. Unicode, screenshots, windows, AT-SPI tree and
+  actions, clipboard, advanced movement, Ctrl+Shift+P, MCP server over stdio). **Not yet run on a
+  real Linux desktop**, and the Wayland path (uinput, screenshot tools, evdev stop) is untested.
 - Windows background mode depends on each app exposing UI Automation patterns; controls without
   them raise `UNSUPPORTED` in background mode.

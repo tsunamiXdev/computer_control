@@ -75,7 +75,8 @@ def main(argv: list[str] | None = None) -> None:
     switch = controller.kill_switch
     if switch is not None and not switch.listening and args.backend == "native":
         print("computer_control: warning: the Ctrl+Shift+P emergency stop is not listening "
-              "(macOS: grant Accessibility to the app that runs this server)", file=sys.stderr)
+              "(macOS: grant Accessibility to the app that runs this server; Linux Wayland: "
+              "read access to /dev/input)", file=sys.stderr)
     try:
         build_server(session).run("stdio")
     finally:
