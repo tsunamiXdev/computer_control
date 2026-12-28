@@ -25,13 +25,15 @@ from .session import Session, describe_error
 INSTRUCTIONS = """Controls this computer's mouse, keyboard and apps through computer_control (CCM).
 
 Work in a loop: call observe, act, then observe again to confirm the effect. Target elements by the
-ids in the observation's accessibility tree (e.g. e12, or v3 for visually detected ones); when you
-must use coordinates, give x/y in pixels of the latest observe image. Ids and coordinates are valid
-only for the latest observation.
+ids in the observation's accessibility tree (e.g. e12, or v3 for visually detected ones). In hybrid
+detection (the default) observe reads the tree first, which is fast, and adds a screenshot only when
+the tree is missing or thin. Leave screenshot unset; pass screenshot=true only when what you need is
+not in the tree (canvas, images, unlabelled controls). When you must use coordinates, give x/y in
+pixels of the latest observe image. Ids and coordinates are valid only for the latest observation.
 
 Two layers each have a mode (background, pixel or hybrid): detection decides how the screen is read,
-action decides how input is sent. Background acts through accessibility only, pixel only through the
-real pointer and keyboard, hybrid tries accessibility first and falls back to pointer/keyboard.
+action decides how input is sent. For action, background acts through accessibility only,
+pixel only through the real pointer and keyboard, hybrid tries accessibility first and falls back to pointer/keyboard.
 Use get_status / set_mode to see or change them. set_motor / load_profile / create_profile choose how
 pointer and keyboard input moves (direct, or advance-movement with a saved behavior profile).
 
@@ -90,9 +92,13 @@ def build_server(session: Session, *, name: str = "computer_control") -> MCPServ
     def observe(window_id: Annotated[str | None, Field(description="Window to observe; default the focused one.")] = None,
                 visual: Annotated[bool | None, Field(description="true forces visual detection, false skips it; "
                                                      "default runs it only when the tree is thin.")] = None,
-                screenshot: bool = True, tree: bool = True) -> list[Any]:
+                screenshot: Annotated[bool | None, Field(description="Leave unset: a screenshot is added only when "
+                                                         "the tree is missing or thin. true forces one (slower), "
+                                                         "for content the tree lacks; false never takes one.")] = None,
+                tree: bool = True) -> list[Any]:
         """Look at the screen: accessibility tree with element ids and/or a screenshot, depending on
-        the detection mode. Call before acting and after each action to check the result."""
+        the detection mode (hybrid: tree first, screenshot as fallback). Call before
+        acting and after each action to check the result."""
         text, png = session.observe(window_id, visual=visual, screenshot=screenshot, tree=tree)
         return [text, Image(data=png, format="png")] if png else [text]
 
@@ -222,7 +228,8 @@ def build_server(session: Session, *, name: str = "computer_control") -> MCPServ
     def set_mode(layer: Annotated[Layer, Field(description="detection (= perception), action (= motor) or both (= all).")],
                  mode: ModeName) -> str:
         """Switch a layer's mode. background: accessibility only (no pointer/keyboard); pixel: screenshot
-        and real pointer/keyboard only; hybrid: accessibility first, pointer/keyboard as fallback.
+        and real pointer/keyboard only; hybrid: accessibility first, screenshot and pointer/keyboard
+        as fallback.
         Returns the new settings."""
         return _json(session.call(lambda cc: cc.set_mode(layer, mode)))
 

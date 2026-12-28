@@ -41,6 +41,7 @@ class Element:
     id: str = ""
     key: str = ""
     source: str = "accessibility"  # or "visual"
+    window_control: bool = False  # the window frame's own close / minimise / zoom buttons
 
     @property
     def default_action(self) -> str | None:
@@ -119,4 +120,15 @@ def render_tree(root: Element, *, max_lines: int = 400, include_bounds: bool = F
 
 
 def actionable_count(root: Element) -> int:
-    return sum(1 for e in root.walk() if e.actions or e.settable)
+    """How many controls a model could pick from the tree text alone.
+
+    Skips what says nothing about the window's content: controls with no name or value (unless
+    text can be set), elements that only offer a context menu or focus, and the title bar's buttons.
+    """
+    def count(node: Element) -> int:
+        if node.window_control or node.role == "titlebar":
+            return 0
+        operable = any(a not in (SHOW_MENU, FOCUS) for a in node.actions)
+        own = node.settable or (operable and bool(node.name or node.value))
+        return int(own) + sum(count(child) for child in node.children)
+    return count(root)

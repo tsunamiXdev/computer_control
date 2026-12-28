@@ -161,13 +161,14 @@ def test_mcp_server_over_stdio(app):
                 status = await session.call_tool("get_status", {})
                 windows = await session.call_tool("list_windows", {})
                 observed = await session.call_tool("observe", {})
-                return status, windows, observed
+                pictured = await session.call_tool("observe", {"screenshot": True})
+                return status, windows, observed, pictured
 
-    status, windows, observed = asyncio.run(run())
+    status, windows, observed, pictured = asyncio.run(run())
     assert not status.is_error and "linux" in str(status.content)
     assert TITLE in str(windows.content)
-    kinds = {c.type for c in observed.content}
-    assert "image" in kinds and "Count" in str(observed.content)
+    assert {c.type for c in observed.content} == {"text"} and "Count" in str(observed.content)  # tree first
+    assert "image" in {c.type for c in pictured.content}
 
 
 # Last: the listener keeps its XGrabKey for the rest of the process.

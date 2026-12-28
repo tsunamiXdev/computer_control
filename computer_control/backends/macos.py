@@ -336,6 +336,9 @@ def _ax_actions(native: Any) -> list[str]:
     return list(names or []) if err == 0 else []
 
 
+_WINDOW_CONTROLS = {"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"}
+
+
 def _ax_element(native: Any) -> Element:
     role_raw = _ax_get(native, "AXRole") or "AXUnknown"
     subrole = _ax_get(native, "AXSubrole") or ""
@@ -357,4 +360,5 @@ def _ax_element(native: Any) -> Element:
     return Element(role=role, name=str(name), value=value, bounds=_frame(native),
                    enabled=_ax_get(native, "AXEnabled") is not False,
                    focused=bool(_ax_get(native, "AXFocused")), actions=tuple(actions),
-                   settable=bool(err == 0 and settable), native=native)
+                   settable=bool(err == 0 and settable), native=native,
+                   window_control=subrole in _WINDOW_CONTROLS)
