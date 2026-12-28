@@ -124,6 +124,9 @@ def _call_with_timeout(fn: Callable[[], Any], timeout: float | Deadline | None) 
     return box.get("value")
 
 
+FOCUS_SETTLE = 0.05  # seconds between a focusing click and the typing that follows it
+
+
 class Controller:
     def __init__(self, backend: Backend | None = None, mode: Mode | str | None = None, *,
                  detection: Mode | str | None = None, action: Mode | str | None = None,
@@ -615,7 +618,10 @@ class Controller:
                 plan = Timeline()
                 if target is not None:
                     plan = self._plan_click(self._aim(el, target))
-                plan = plan.then(self.motor.type(text), gap=self.motor.think(1) if plan.events else 0.0)
+                # After the focusing click, give the app a moment to move keyboard focus: with no
+                # gap, some toolkits (GTK on X11) still route the first keystrokes elsewhere.
+                gap = max(self.motor.think(1), FOCUS_SETTLE) if plan.events else 0.0
+                plan = plan.then(self.motor.type(text), gap=gap)
                 self._play(plan)
             routes.append(("keyboard", keyboard))
         return self._run("type_text", routes, element)
