@@ -77,7 +77,7 @@ the screen) and **action** (pointer and keyboard operations).
 |---|---|---|
 | `background` | accessibility tree only, no screenshot | accessibility actions only (press, toggle, set value, select, expand) |
 | `pixel` | screenshot plus visual detection, no tree | real mouse and keyboard only |
-| `hybrid` | tree and screenshot; visual detection only when the tree is thin | accessibility first, then pointer/keyboard when a route fails or times out |
+| `hybrid` | tree first; screenshot and visual detection only when the tree is missing or thin, or on request | accessibility first, then pointer/keyboard when a route fails or times out |
 
 Defaults: **detection `hybrid`, action `pixel`** (see, then act with the real mouse and keyboard).
 
@@ -86,6 +86,19 @@ Controller()                                           # detection hybrid, actio
 Controller(mode="hybrid")                              # both halves hybrid
 Controller(detection="background", action="hybrid")    # read via accessibility, act hybrid
 ```
+
+Hybrid detection skips the screenshot when the tree has at least `min_actionable` (default 3)
+usable controls: labelled or settable, not counting the title bar's buttons. That saves the
+capture, the image upload and the model's image processing on most steps. When the tree lacks
+something (canvas, images, unlabelled controls), ask for the pixels:
+
+```python
+cc.observe()                  # tree; screenshot only as fallback
+cc.observe(screenshot=True)   # tree and screenshot; needed before pixel coordinates
+cc.observe(screenshot=False)  # never a screenshot
+```
+
+The agent's and the MCP server's `observe` tools take the same `screenshot` option.
 
 ### Runtime commands
 
@@ -119,6 +132,7 @@ with Controller(mode=Mode.HYBRID) as cc:   # or detection=..., action=...; relea
     obs = cc.observe()                     # ids and pixels are valid for this observation only
     print(obs.describe())
     cc.click("e12")                        # element id
+    obs = cc.observe(screenshot=True)      # pixel targets need a screenshot
     cc.click((640, 300))                   # pixels of obs.screenshot
     cc.double_click("e7"); cc.right_click("e7"); cc.middle_click((10, 10))
     cc.drag((100, 100), (400, 100)); cc.scroll(-3, at="e20"); cc.hover("e5")
@@ -342,7 +356,7 @@ Install into a venv made with `--system-site-packages` so the AT-SPI bindings fr
 
 | Group | Tools |
 |---|---|
-| Status and screen | `get_status`, `observe` (text tree + screenshot), `list_windows`, `cursor_position`, `screen_size` |
+| Status and screen | `get_status`, `observe` (text tree; screenshot when the tree is thin or `screenshot=true`), `list_windows`, `cursor_position`, `screen_size` |
 | Pointer | `click` (count 1-3, button, modifiers), `hover`, `drag`, `scroll`, `mouse_down`, `mouse_up` |
 | Keyboard | `type_text`, `press`, `hotkey`, `key_down`, `key_up`, `paste` |
 | Accessibility | `set_value`, `invoke` |

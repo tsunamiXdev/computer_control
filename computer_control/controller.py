@@ -6,7 +6,8 @@ Most actions take a ``target``:
 
 * an element id string from the latest observation (``"e12"`` from the tree, ``"v3"`` visual),
 * an ``Element`` from the latest observation,
-* an ``(x, y)`` tuple in pixels of the latest observation's screenshot,
+* an ``(x, y)`` tuple in pixels of the latest observation's screenshot (in hybrid detection ask
+  for one with ``observe(screenshot=True)``; by default it is only taken when the tree is thin),
 * or, with ``screen=True``, an ``(x, y)`` tuple in raw screen units,
 * or a ``Rect`` in screen units: a target region. Pointer actions aim inside it the way they aim
   inside an element's bounds (with the advance-movement motor, off-center within the region).
@@ -249,16 +250,19 @@ class Controller:
                 "profile": getattr(self.motor, "profile_name", None)}
 
     # ------------------------------------------------------------------ observation
-    def observe(self, window_id: str | None = None, *, screenshot: bool = True, tree: bool = True,
+    def observe(self, window_id: str | None = None, *, screenshot: bool | None = None, tree: bool = True,
                 visual: bool | None = None) -> Observation:
         """Take a fresh observation. Element ids and points from earlier observations stop working.
 
-        ``visual=None`` (default) runs the visual detector only when needed: no tree, or fewer
-        than ``min_actionable`` actionable elements.
-
         Detection modes: background reads the accessibility tree only; pixel takes a screenshot and
-        runs visual detection, with no tree; hybrid reads the tree and the screenshot and adds
-        visual detection when needed.
+        runs visual detection, with no tree; hybrid reads the tree first and falls back to a
+        screenshot plus visual detection only when the tree is missing or thin (fewer than
+        ``min_actionable`` usable controls, see ``accessibility.actionable_count``).
+
+        ``screenshot``: None (default) follows the mode as above, True also takes one when the tree
+        is enough (needed for pixel coordinates), False never takes one. ``visual``: None runs the
+        visual detector only when needed, True forces it (and the screenshot it reads), False skips
+        it. Background detection never takes a screenshot, whatever is asked.
         """
         caps = self.backend.capabilities()
         self._serial += 1
@@ -283,17 +287,27 @@ class Controller:
             except Exception as exc:
                 notes.append(f"accessibility tree failed: {exc}")
 
+        thin = root is None or actionable_count(root) < self.min_actionable
+        if screenshot is None:
+            want_shot = self.detection_mode is Mode.PIXEL or thin or bool(visual)
+        else:
+            want_shot = screenshot
         shot = None
-        want_shot = screenshot and caps.screenshot and self.detection_mode is not Mode.BACKGROUND
-        if want_shot:
+        if self.detection_mode is Mode.BACKGROUND:
+            if screenshot or visual:
+                notes.append("No screenshot: background detection reads the accessibility tree only.")
+        elif want_shot and caps.screenshot:
             region = window.bounds if window is not None else None
             shot = self.backend.screenshot(region)
+        elif screenshot is None and caps.screenshot:
+            notes.append("No screenshot taken: the accessibility tree has enough controls. If what you need "
+                         "is not in it, observe again with screenshot=true.")
 
         visual_elements: list[Element] = []
         if self.detection_mode is Mode.PIXEL:
             need_visual = visual is not False
         else:
-            need_visual = visual if visual is not None else (root is None or actionable_count(root) < self.min_actionable)
+            need_visual = visual if visual is not None else thin
         if need_visual and self.detector is not None and shot is not None and self.detection_mode is not Mode.BACKGROUND:
             found = self.detector.detect(shot)
             for e in found:
@@ -345,7 +359,8 @@ class Controller:
             return (x, y)
         obs = self._require_observation()
         if obs.screenshot is None:
-            raise ObservationRequired("pixel coordinates need an observation with a screenshot")
+            raise ObservationRequired("pixel coordinates need an observation with a screenshot; "
+                                      "observe with screenshot=true first, or use an element id")
         w, h = obs.screenshot.size
         if not (0 <= x < w and 0 <= y < h):
             raise InvalidArgument(f"({x}, {y}) is outside the {w}x{h} screenshot")

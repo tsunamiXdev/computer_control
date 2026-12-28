@@ -127,3 +127,22 @@ def test_agent_ends_on_kill_switch():
     result = Agent(Controller(b, settle_seconds=0, kill_switch=switch), model).run("x")
     assert not result.success and "Ctrl+Shift+P" in result.summary
     assert not any(e[0] == "perform" for e in b.events)
+
+
+def test_agent_sends_a_screenshot_only_when_asked_or_needed():
+    from computer_control.generation.base import ImagePart
+    b = backend()
+    b.tree.children.append(Element(role="text_field", name="Search", settable=True))  # 3 usable controls
+    model = ScriptedAdapter([
+        [("click", {"element_id": "e2"})],
+        [("click", {"element_id": "e2"}), ("observe", {"screenshot": True})],
+        [("click", {"x": 5, "y": 5})],
+        [("done", {"success": True, "summary": "ok"})],
+    ])
+    result = Agent(Controller(b, settle_seconds=0), model).run("x")
+    assert result.success and all(s.ok for s in result.steps)
+    users = [m for m in model.requests[-1].messages if m.role == "user"]
+    images = [sum(isinstance(p, ImagePart) for part in m.parts
+                  for p in (part.content if isinstance(part, ToolResult) else [part])) for m in users]
+    assert images[:4] == [0, 0, 1, 0]  # only the observation the model asked to see
+    assert "screenshot=true" in model.requests[0].system

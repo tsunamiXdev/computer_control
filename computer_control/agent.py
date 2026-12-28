@@ -6,7 +6,8 @@
     print(result.success, result.summary)
 
 Each step the model sees the current observation (accessibility tree and/or screenshot,
-depending on the detection mode), picks actions as tool calls, and the Agent runs them through the
+depending on the detection mode; hybrid adds the screenshot only when the tree is thin or the model
+asks for it), picks actions as tool calls, and the Agent runs them through the
 Controller, observes again and returns the new state with the results.
 """
 
@@ -67,8 +68,9 @@ TOOLS = [
     ToolSpec("open_app", "Open or switch to an application by name.", _schema({"name": {"type": "string"}}, ["name"])),
     ToolSpec("list_windows", "List open windows with their ids.", _schema({})),
     ToolSpec("focus_window", "Bring a window to the front.", _schema({"window_id": {"type": "string"}}, ["window_id"])),
-    ToolSpec("observe", "Observe again. visual=true also runs visual detection for controls the "
-             "accessibility tree misses.", _schema({"visual": {"type": "boolean"},
+    ToolSpec("observe", "Observe again. screenshot=true adds a screenshot: slower, so only when the "
+             "accessibility tree lacks what you need. visual=true also runs visual detection for controls "
+             "the tree misses.", _schema({"screenshot": {"type": "boolean"}, "visual": {"type": "boolean"},
                                                     "window_id": {"type": "string"}})),
     ToolSpec("wait", "Wait for the UI to settle.", _schema({"seconds": {"type": "number"}}, ["seconds"])),
     ToolSpec("done", "Finish. Call when the goal is reached or cannot be reached.", _schema({
@@ -81,9 +83,9 @@ Detection mode: {detection}. {detection_note}
 Action mode: {action}. {action_note}
 
 Each observation gives an accessibility tree of the focused window, where every line starts with an
-element id like [e12], and, when available, a screenshot. Prefer element ids over coordinates. When you
-must use coordinates, give pixels of the latest screenshot. Ids and coordinates are valid only for the
-latest observation; every action result includes a fresh one.
+element id like [e12], a screenshot, or both, depending on the detection mode. Prefer element ids over
+coordinates. When you must use coordinates, give pixels of the latest screenshot. Ids and coordinates are
+valid only for the latest observation; every action result includes a fresh one.
 
 Work step by step: act, then check the new observation to confirm the effect before moving on. If an
 action fails, read the error and try another way. Call done with success=false if the goal can't be
@@ -92,7 +94,10 @@ reached, and explain why."""
 DETECTION_NOTES = {
     Mode.BACKGROUND: "You get the accessibility tree only, no screenshot; target elements by id.",
     Mode.PIXEL: "You get a screenshot and visually detected elements, no accessibility tree.",
-    Mode.HYBRID: "You get the accessibility tree and a screenshot; visual detection is added when the tree is thin.",
+    Mode.HYBRID: ("You get the accessibility tree first; a screenshot is added only when the tree is missing or "
+                  "thin. Work from the tree, which is faster. Only if what you need is not in it (canvas, images, "
+                  "unlabelled controls), call observe with screenshot=true. To see the effect of an action in a "
+                  "screenshot, call that observe in the same turn, after the action."),
 }
 ACTION_NOTES = {
     Mode.BACKGROUND: "Only accessibility actions work: no pointer, keyboard or coordinates.",
@@ -233,13 +238,14 @@ class Agent:
                 return result
 
             tool_results: list[ToolResult] = []
-            visual, window_id, finished = None, None, None
+            screenshot, visual, window_id, finished = None, None, None, None
             for call in reply.tool_calls:
                 if call.name == "done":
                     finished = call
                     tool_results.append(ToolResult(call.id, [TextPart("ok")]))
                     continue
                 if call.name == "observe":
+                    screenshot = call.arguments.get("screenshot") or None  # false means "not needed": keep the fallback
                     visual = call.arguments.get("visual")
                     window_id = call.arguments.get("window_id")
                 if self.confirm is not None and call.name not in ("observe", "list_windows", "wait") \
@@ -270,7 +276,7 @@ class Agent:
                 return result
 
             try:
-                obs = cc.observe(window_id, visual=visual)
+                obs = cc.observe(window_id, screenshot=screenshot, visual=visual)
             except EmergencyStop:
                 result.summary = "stopped by the emergency hotkey (Ctrl+Shift+P)"
                 return result

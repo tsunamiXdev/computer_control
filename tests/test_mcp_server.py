@@ -100,3 +100,17 @@ def test_emergency_stop_over_mcp():
     pressed, status = run(session, calls)
     assert pressed.is_error and "EMERGENCY_STOP" in text(pressed)
     assert json.loads(text(status))["emergency_stop"]["tripped"] is True
+
+
+def test_observe_leaves_out_the_image_when_the_tree_is_enough():
+    from computer_control import Rect
+    from computer_control.accessibility import Element
+    session, backend, _ = make_session()
+    backend.tree.children.append(Element(role="button", name="Sound", bounds=Rect(100, 140, 80, 20),
+                                         actions=("press",)))
+
+    async def calls(c):
+        return await c.call_tool("observe", {}), await c.call_tool("observe", {"screenshot": True})
+    plain, forced = run(session, calls)
+    assert [type(b).__name__ for b in plain.content] == ["TextContent"] and "Sound" in text(plain)
+    assert [type(b).__name__ for b in forced.content] == ["TextContent", "ImageContent"]

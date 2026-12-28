@@ -108,6 +108,25 @@ def test_pixel_click_and_typing(cc):
     assert _find(cc, "text_field").value == ""
 
 
+def test_unmapped_characters_reach_a_busy_app(cc, app):
+    """The app reads the key events late, after every character was sent."""
+    import signal
+    import threading
+    entry = _find(cc, "text_field")
+    cc.click(entry.id)
+    cc.hotkey("ctrl", "a")
+    time.sleep(0.2)
+    app.send_signal(signal.SIGSTOP)
+    resume = threading.Timer(1.0, app.send_signal, [signal.SIGCONT])
+    resume.start()
+    try:
+        cc.backend.type_text("ü€ñü")
+    finally:
+        resume.join()
+    time.sleep(0.5)
+    assert _find(cc, "text_field").value == "ü€ñü"
+
+
 def test_background_actions(cc):
     from computer_control import Mode
     cc.action_mode = Mode.BACKGROUND
@@ -161,13 +180,14 @@ def test_mcp_server_over_stdio(app):
                 status = await session.call_tool("get_status", {})
                 windows = await session.call_tool("list_windows", {})
                 observed = await session.call_tool("observe", {})
-                return status, windows, observed
+                pictured = await session.call_tool("observe", {"screenshot": True})
+                return status, windows, observed, pictured
 
-    status, windows, observed = asyncio.run(run())
+    status, windows, observed, pictured = asyncio.run(run())
     assert not status.is_error and "linux" in str(status.content)
     assert TITLE in str(windows.content)
-    kinds = {c.type for c in observed.content}
-    assert "image" in kinds and "Count" in str(observed.content)
+    assert {c.type for c in observed.content} == {"text"} and "Count" in str(observed.content)  # tree first
+    assert "image" in {c.type for c in pictured.content}
 
 
 # Last: the listener keeps its XGrabKey for the rest of the process.

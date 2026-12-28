@@ -154,7 +154,7 @@ def test_held_inputs_released_on_exit():
 def test_drag_and_scroll():
     backend = fake()
     cc = Controller(backend, settle_seconds=0)
-    cc.observe()
+    cc.observe(screenshot=True)
     cc.drag((10, 10), (110, 10), steps=4, duration=0)
     assert backend.events[1] == ("button", "left", "down")
     assert ("move", 110.0, 10.0) in backend.events
@@ -205,7 +205,7 @@ def test_split_modes_hybrid_detection_pixel_action():
     backend = fake()
     cc = Controller(backend, detection="hybrid", action="pixel", settle_seconds=0)
     obs = cc.observe()
-    assert obs.tree is not None and obs.screenshot is not None
+    assert obs.tree is not None and obs.screenshot is None  # the tree is enough
     assert cc.click(obs.find("Display")[0].id).route == "pointer"
     assert not any(e[0] == "perform" for e in backend.events)
     with pytest.raises(Unsupported):
@@ -233,7 +233,7 @@ def test_kill_switch_stops_actions_and_releases_held_input():
     switch = KillSwitch()
     backend = fake()
     cc = Controller(backend, settle_seconds=0, kill_switch=switch)
-    cc.observe()
+    cc.observe(screenshot=True)
     cc.key_down("shift")
     switch.trip()
     with pytest.raises(EmergencyStop):
@@ -243,7 +243,7 @@ def test_kill_switch_stops_actions_and_releases_held_input():
     with pytest.raises(EmergencyStop):
         cc.observe()
     switch.reset()
-    cc.observe()
+    cc.observe(screenshot=True)
     assert cc.click((10, 10)).ok
 
 
@@ -253,7 +253,7 @@ def test_kill_switch_interrupts_drag_midway():
     switch = KillSwitch()
     backend = fake()
     cc = Controller(backend, settle_seconds=0, kill_switch=switch, route_timeout=None)
-    cc.observe()
+    cc.observe(screenshot=True)
     threading.Timer(0.05, switch.trip).start()
     with pytest.raises(EmergencyStop):
         cc.drag((0, 0), (500, 0), steps=50, duration=0.5)
@@ -265,7 +265,7 @@ def test_default_modes_are_hybrid_detection_and_pixel_action():
     cc = Controller(fake(), settle_seconds=0, kill_switch=False)
     assert cc.detection_mode is Mode.HYBRID and cc.action_mode is Mode.PIXEL
     obs = cc.observe()
-    assert obs.tree is not None and obs.screenshot is not None          # hybrid perception
+    assert obs.tree is not None and obs.screenshot is None              # hybrid perception, tree first
     assert cc.click(obs.find("Display")[0].id).route == "pointer"        # pixel motor, no accessibility
     both = Controller(fake(), "hybrid", kill_switch=False)
     assert both.detection_mode is both.action_mode is Mode.HYBRID
@@ -299,3 +299,50 @@ def test_profile_commands_on_the_controller():
     assert cc.load_profile("qa-2")["profile"] == "qa-2" and isinstance(cc.motor, AdvancedMotor)
     assert cc.load_profile()["profile"] == "default"
     assert cc.set_motor("direct")["motor"] == "direct" and isinstance(cc.motor, DirectMotor)
+
+
+def _count_screenshots(backend):
+    calls, original = [], backend.screenshot
+
+    def screenshot(region=None):
+        calls.append(region)
+        return original(region)
+    backend.screenshot = screenshot
+    return calls
+
+
+def test_hybrid_detection_reads_the_tree_first_and_screenshots_only_as_fallback():
+    backend = fake()
+    shots = _count_screenshots(backend)
+    cc = Controller(backend, settle_seconds=0)
+    obs = cc.observe()
+    assert shots == [] and "screenshot=true" in obs.describe()  # tells the model how to get one
+    with pytest.raises(ObservationRequired, match="screenshot=true"):
+        cc.click((10, 10))
+    assert cc.observe(screenshot=True).screenshot is not None and len(shots) == 1
+    assert cc.observe(visual=True).screenshot is not None  # visual detection reads pixels
+
+    backend.tree = None  # the tree can't be read
+    assert cc.observe().screenshot is not None
+    assert cc.observe(screenshot=False).screenshot is None
+
+
+def test_background_detection_never_takes_a_screenshot():
+    backend = fake()
+    shots = _count_screenshots(backend)
+    cc = Controller(backend, detection="background", settle_seconds=0)
+    obs = cc.observe(screenshot=True, visual=True)
+    assert shots == [] and "background detection" in obs.describe()
+
+
+def test_tree_without_usable_content_falls_back_to_a_screenshot():
+    def button(name="", **kw):
+        return Element(role="button", name=name, actions=("press",), **kw)
+    mac_canvas = Element(role="window", name="Game", children=[
+        *(button(n, window_control=True) for n in ("close", "minimise", "zoom")),
+        *(Element(role="text", name=f"t{i}", actions=("show_menu",)) for i in range(5)),
+        *(button() for _ in range(5))])  # unlabelled: the model can't tell them apart
+    win_canvas = Element(role="window", name="Game", children=[
+        Element(role="titlebar", children=[button(n) for n in ("Minimize", "Maximize", "Close")])])
+    for tree in (mac_canvas, win_canvas):
+        assert Controller(FakeBackend(tree=tree), settle_seconds=0).observe().screenshot is not None

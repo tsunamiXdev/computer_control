@@ -174,21 +174,18 @@ class X11Driver:
     def type_text(self, text: str) -> None:
         with self._lock:
             shift = self._keycode(XK.string_to_keysym("Shift_L"))[0]
-            try:
-                for ch in text:
-                    keysym = keysym_for(ch)
-                    keycode, needs_shift = self._keycode(keysym)
-                    if not keycode:
-                        keycode, needs_shift = self._borrow(keysym), False
-                    if needs_shift and shift:
-                        self._fake(X.KeyPress, shift)
-                    self._fake(X.KeyPress, keycode)
-                    self._fake(X.KeyRelease, keycode)
-                    if needs_shift and shift:
-                        self._fake(X.KeyRelease, shift)
-                    self.display.sync()
-            finally:
-                self._release_borrowed()
+            for ch in text:
+                keysym = keysym_for(ch)
+                keycode, needs_shift = self._keycode(keysym)
+                if not keycode:
+                    keycode, needs_shift = self._borrow(keysym), False
+                if needs_shift and shift:
+                    self._fake(X.KeyPress, shift)
+                self._fake(X.KeyPress, keycode)
+                self._fake(X.KeyRelease, keycode)
+                if needs_shift and shift:
+                    self._fake(X.KeyRelease, shift)
+                self.display.sync()
 
     # ---------------------------------------------------------------- windows (EWMH)
     def _client_windows(self) -> list[Any]:
@@ -268,6 +265,7 @@ class X11Driver:
     def close(self) -> None:
         with self._lock:
             try:
+                self._release_borrowed()  # not after each text: a busy app may read its keys much later
                 self.display.close()
             except Exception:
                 pass

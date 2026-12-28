@@ -86,4 +86,4 @@ def _clone(node: Element) -> Element:
     return Element(role=node.role, name=node.name, value=node.value, bounds=node.bounds,
                    enabled=node.enabled, focused=node.focused, actions=node.actions,
                    settable=node.settable, children=[_clone(c) for c in node.children],
-                   native=node.native)
+                   native=node.native, window_control=node.window_control)

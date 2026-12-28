@@ -84,8 +84,8 @@ class Session:
         return image.convert("RGB") if image.mode not in ("RGB", "L") else image
 
     # ------------------------------------------------------------------ observation
-    def observe(self, window_id: str | None = None, *, visual: bool | None = None, screenshot: bool = True,
-                tree: bool = True) -> tuple[str, bytes | None]:
+    def observe(self, window_id: str | None = None, *, visual: bool | None = None,
+                screenshot: bool | None = None, tree: bool = True) -> tuple[str, bytes | None]:
         """Observe and return (text, PNG bytes or None)."""
         def go() -> tuple[str, bytes | None]:
             cc = self.controller
@@ -102,7 +102,7 @@ class Session:
             png = None
             if image is not None:
                 buf = io.BytesIO()
-                image.save(buf, format="PNG", optimize=True)
+                image.save(buf, format="PNG")  # optimize=True is about 5x slower for ~1% smaller files
                 png = buf.getvalue()
             return f"{head}\n{text}", png
         return self._call(go)
