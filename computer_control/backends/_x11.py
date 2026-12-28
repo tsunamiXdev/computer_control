@@ -67,7 +67,9 @@ class X11Driver:
             raise Unsupported("the X server has no XTEST extension, so input cannot be injected")
         self.root = self.display.screen().root
         self._lock = threading.RLock()
-        self._scratch: int | None = None  # keycode borrowed to type unmapped characters
+        # Unused keycodes borrowed to type characters the layout lacks: keysym -> keycode, oldest first.
+        self._borrowed: dict[int, int] = {}
+        self._spare: list[int] | None = None  # unused keycodes not borrowed yet (None: not looked up)
         self._atoms: dict[str, int] = {}
 
     # ---------------------------------------------------------------- helpers
@@ -126,27 +128,39 @@ class X11Driver:
         return 0, False
 
     def _borrow(self, keysym: int) -> int:
-        """Map ``keysym`` onto an unused keycode (the xdotool trick) and return that keycode."""
-        if self._scratch is None:
+        """Map ``keysym`` onto an unused keycode (the xdotool trick) and return that keycode.
+
+        Apps look a keycode up when they handle the key event, which a busy app does late. So each
+        character keeps its own keycode until ``close()``; one is reused only when none are left.
+        """
+        if keysym in self._borrowed:
+            return self._borrowed[keysym]
+        if self._spare is None:
             first = self.display.display.info.min_keycode
             count = self.display.display.info.max_keycode - first + 1
             mapping = self.display.get_keyboard_mapping(first, count)
-            for offset in range(count - 1, -1, -1):
-                if not any(mapping[offset]):
-                    self._scratch = first + offset
-                    break
-            else:
-                raise Unsupported("no free keycode to type characters missing from the keyboard layout")
-        self.display.change_keyboard_mapping(self._scratch, [(keysym, keysym)])
+            self._spare = [first + offset for offset in range(count) if not any(mapping[offset])]
+        if self._spare:
+            keycode = self._spare.pop()
+        elif self._borrowed:
+            time.sleep(0.05)  # let clients finish with the oldest character first
+            keycode = self._borrowed.pop(next(iter(self._borrowed)))
+        else:
+            raise Unsupported("no free keycode to type characters missing from the keyboard layout")
+        self.display.change_keyboard_mapping(keycode, [(keysym, keysym)])
         self.display.sync()
+        self._borrowed[keysym] = keycode
         time.sleep(0.02)  # let clients see the MappingNotify before the key event
-        return self._scratch
+        return keycode
 
-    def _release_scratch(self) -> None:
-        if self._scratch is not None:
+    def _release_borrowed(self) -> None:
+        if self._borrowed:
             time.sleep(0.05)
-            self.display.change_keyboard_mapping(self._scratch, [(0, 0)])
+            for keycode in self._borrowed.values():
+                self.display.change_keyboard_mapping(keycode, [(0, 0)])
             self.display.sync()
+            self._borrowed.clear()
+            self._spare = None
 
     def key(self, key: str, down: bool) -> None:
         keysym = keysym_for(key)
@@ -164,23 +178,18 @@ class X11Driver:
     def type_text(self, text: str) -> None:
         with self._lock:
             shift = self._keycode(XK.string_to_keysym("Shift_L"))[0]
-            borrowed = False
-            try:
-                for ch in text:
-                    keysym = keysym_for(ch)
-                    keycode, needs_shift = self._keycode(keysym)
-                    if not keycode:
-                        keycode, needs_shift, borrowed = self._borrow(keysym), False, True
-                    if needs_shift and shift:
-                        self._fake(X.KeyPress, shift)
-                    self._fake(X.KeyPress, keycode)
-                    self._fake(X.KeyRelease, keycode)
-                    if needs_shift and shift:
-                        self._fake(X.KeyRelease, shift)
-                    self.display.sync()
-            finally:
-                if borrowed:
-                    self._release_scratch()
+            for ch in text:
+                keysym = keysym_for(ch)
+                keycode, needs_shift = self._keycode(keysym)
+                if not keycode:
+                    keycode, needs_shift = self._borrow(keysym), False
+                if needs_shift and shift:
+                    self._fake(X.KeyPress, shift)
+                self._fake(X.KeyPress, keycode)
+                self._fake(X.KeyRelease, keycode)
+                if needs_shift and shift:
+                    self._fake(X.KeyRelease, shift)
+                self.display.sync()
 
     # ---------------------------------------------------------------- windows (EWMH)
     def _client_windows(self) -> list[Any]:
@@ -260,6 +269,7 @@ class X11Driver:
     def close(self) -> None:
         with self._lock:
             try:
+                self._release_borrowed()
                 self.display.close()
             except Exception:
                 pass

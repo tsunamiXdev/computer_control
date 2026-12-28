@@ -108,6 +108,25 @@ def test_pixel_click_and_typing(cc):
     assert _find(cc, "text_field").value == ""
 
 
+def test_unmapped_characters_reach_a_busy_app(cc, app):
+    """The app reads the key events late, after every character was sent."""
+    import signal
+    import threading
+    entry = _find(cc, "text_field")
+    cc.click(entry.id)
+    cc.hotkey("ctrl", "a")
+    time.sleep(0.2)
+    app.send_signal(signal.SIGSTOP)
+    resume = threading.Timer(1.0, app.send_signal, [signal.SIGCONT])
+    resume.start()
+    try:
+        cc.backend.type_text("ü€ñü")
+    finally:
+        resume.join()
+    time.sleep(0.5)
+    assert _find(cc, "text_field").value == "ü€ñü"
+
+
 def test_background_actions(cc):
     from computer_control import Mode
     cc.action_mode = Mode.BACKGROUND
