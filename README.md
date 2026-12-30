@@ -1,56 +1,97 @@
-# computer_control
+# computer_control (CCM)
 
-Adapter-style computer control for Python: one action API for mouse, keyboard and
-accessibility, with swappable platform backends and swappable AI models.
+**Computer control for Python that moves like a hand, not a teleport.** One API drives the mouse,
+keyboard and accessibility tree on macOS, Windows and Linux. An optional motor layer turns each
+action into smooth, timed, physically valid input. Platform backends and AI models are swappable.
 
-Design notes and the DeepSeek Harness analysis it builds on: see the project's
-"DSH computer use: architecture analysis" doc.
+![One planned pointer movement: a curved path to a button, with its position, velocity, acceleration and jerk over time](docs/img/motor-kinematics.svg)
+
+Many automation scripts set the pointer to an exact coordinate and press in the same instant. That
+skips what happens between two clicks: hover states, drag handlers, tooltips, menus that close when
+the pointer leaves them, and targets that are too small to hit comfortably. CCM can play the whole
+movement, so UI tests and pre-launch product checks exercise an interface through realistic input.
+
+## Why use it
+
+- **Advanced movement.** Minimum-jerk pointer paths, Fitts's-law timing, off-center clicks and
+  checked event order ([details below](#motor-behavior)).
+- **Targets, not just coordinates.** Elements come from the accessibility tree, with a screenshot
+  and visual detection when the tree is missing or thin.
+- **Separate detection and action modes.** Each can be `background`, `pixel` or `hybrid`, with
+  explicit rules for when one route may fall back to another.
+- **Swappable parts.** Platform backends and AI models sit behind small adapter interfaces.
+- **Measurable.** Record what was sent and report its speed, jerk, timing, landing and ordering.
+- **Three ways to drive it.** The Python API, a natural-language agent, or an [MCP server](#mcp-server).
+- **An emergency stop.** Ctrl+Shift+P halts control and releases held keys and buttons.
+
+## Motor behavior
+
+Perception decides *what* to act on. The motor layer decides *how the hand moves*. It is opt-in: the
+default motor, `direct`, sends exact, instant input for fast scripts.
+
+```python
+from computer_control import Controller
+
+with Controller(motor="advance-movement") as cc:
+    obs = cc.observe()
+    cc.click(obs.find("OK")[0].id)     # curved, Fitts-timed reach; lands inside the button
+```
+
+### 1. Smooth, visible pointer movement
+
+The pointer speeds up, slows down and follows a slightly bowed path instead of a perfect line.
+Harder targets usually get a main reach followed by a small correction.
+
+| Attribute | How it is shaped |
+|---|---|
+| Position | A gently curved path sampled at 125 Hz, ending exactly on the planned landing point |
+| Velocity | Bell-shaped: starts and ends near zero, with a single smooth peak in each reach |
+| Acceleration | Continuous: no sudden starts or stops, also when a correction overlaps the main reach |
+| Jerk | Each reach follows the minimum-jerk profile, the smoothest way to cover the distance in the time; a light tremor is added on top |
+| Timing | Duration follows Fitts's law, so far or small targets take longer. Sampled profiles use the 3.7 to 4.9 bits/s reported for mouse pointing |
+
+### 2. Spatial accuracy
+
+CCM aims at the target's interactive region, not one precise coordinate. Clicks land off-center,
+spread in proportion to the target's width and height, and stay clear of its edges. A raw `(x, y)`
+target has no known region, so it only gets an offset of a pixel or two.
+
+![Left: planned click landing points spread around the center of three button sizes. Right: planned movement time rising with Fitts's index of difficulty](docs/img/motor-aim-timing.svg)
+
+### 3. Reasonable event ordering
+
+Every plan is validated before it is played, with either motor. A release needs a press, time never
+runs backwards, the pointer stays still during a plain click, double-clicks fit the time limit,
+and nothing is left held down by accident. An invalid plan raises an error instead of reaching the OS.
+
+### 4. Natural delays between actions (optional)
+
+`MotorProfile(think=True)` adds a pause before acting that grows with the number of choices on
+screen (the Hick-Hyman law). It is off by default.
+
+Both figures are drawn from the real motor code by [`docs/motor_figures.py`](docs/motor_figures.py).
+They show planned movements, not recordings of people. See [Motor layer reference](#motor-layer-reference)
+for profiles and settings, and [References](#references) for the research.
 
 ## Install
 
 ```sh
 pip install -e ".[macos,deepseek]"      # macOS
 pip install -e ".[windows,deepseek]"    # Windows
-pip install -e ".[linux,deepseek]"      # Linux (see "Linux" below for the system packages)
+pip install -e ".[linux,deepseek]"      # Linux (see [Linux](#linux) for the system packages)
 pip install -e ".[dev]" && pytest       # tests (run anywhere, no desktop needed)
-pip install -e ".[macos,deepseek,mcp]"  # add the MCP server (see "MCP server" below)
+pip install -e ".[macos,deepseek,mcp]"  # add the MCP server (see [MCP server](#mcp-server))
 ```
 
 macOS: grant **Accessibility** and **Screen Recording** to the app that runs Python (Terminal,
 iTerm, VS Code) in System Settings > Privacy & Security, then restart that app.
 `MacOSBackend.request_permissions()` shows the prompts.
 
-## Linux
-
-`LinuxBackend` picks the session from `XDG_SESSION_TYPE` (or `WAYLAND_DISPLAY` / `DISPLAY`);
-`LinuxBackend(session="x11" | "wayland")` forces one.
+Try the movement on your own screen (it moves the pointer and clicks nothing):
 
 ```sh
-# Debian/Ubuntu: AT-SPI accessibility comes from the distribution, not pip
-sudo apt install python3-gi gir1.2-atspi-2.0 xclip        # Wayland: wl-clipboard instead of xclip
-python3 -m venv --system-site-packages .venv && . .venv/bin/activate
-pip install -e ".[linux,deepseek]"
-python examples/linux_smoke_test.py --no-agent           # real-desktop check, writes smoke_report_linux.md
+python examples/motor_demo.py
 ```
-
-| Layer | X11 | Wayland |
-|---|---|---|
-| Pointer and keyboard | XTEST (python-xlib): real cursor; any character, by remapping a spare keycode when the layout lacks it | `/dev/uinput` virtual keyboard + absolute pointer; needs write access; US-layout typing (use `paste` for other characters); cursor position is the last one sent |
-| Screenshots | `mss` | `grim` (Sway, Hyprland), `gnome-screenshot` or `spectacle` (KDE) if installed |
-| Windows | EWMH list and activation (`_NET_ACTIVE_WINDOW`) | listed through AT-SPI; activating another app's window is not allowed by Wayland |
-| Accessibility | AT-SPI: press, toggle, set value, select, expand, focus | AT-SPI; element bounds may be window-relative, so pixel clicks on elements are X11-only |
-| Clipboard (`paste`) | `xclip` or `xsel` | `wl-copy` |
-| Ctrl+Shift+P stop | `XGrabKey` on the root window (reserved while running, like Windows) | reads `/dev/input/event*` (root or the `input` group); otherwise an XWayland grab that only fires while an X11 app is focused, with a warning |
-
-Wayland input access, once (then log out and in):
-
-```sh
-echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-ccm-uinput.rules
-sudo usermod -aG input "$USER"
-```
-
-Accessibility trees: GTK, GNOME and LibreOffice apps expose them by default. Qt apps need
-`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; Chromium and Electron apps need `--force-renderer-accessibility`.
 
 ## Layers
 
@@ -147,10 +188,10 @@ Every action returns an `ActionResult` naming the route that delivered it and an
 failed first; `cc.log` keeps them all. Errors carry stable codes (`STALE_OBSERVATION`,
 `UNSUPPORTED`, `ALL_ROUTES_FAILED`...).
 
-## Motor layer: advanced movement
+## Motor layer reference
 
-Perception decides *what* to act on; the motor layer decides *how the hand moves*. Every pointer
-and keyboard route asks the controller's motor for a timed plan, checks it, then plays it.
+Every pointer and keyboard route asks the controller's motor for a timed plan, checks it, then plays
+it. [Motor behavior](#motor-behavior) explains what the plans look like; this section covers the settings.
 
 ```python
 from computer_control import Controller
@@ -205,7 +246,8 @@ with Controller(motor=profile) as cc:            # or motor="advance-movement" f
 A measurement framework for the input CCM produces. It records input, extracts features and
 reports their distributions. It describes; it does not score or judge "human or not", and no
 human data is collected, so the numbers have no ground truth behind them. Published human
-values appear in reports as literature context only.
+values appear in reports as literature context only. The choice of features was informed by
+[motion-attestation](#references).
 
 ```python
 from computer_control import Controller
@@ -373,6 +415,38 @@ library's: fallback across routes only in hybrid action mode.
 tool except `get_status` fails with `EMERGENCY_STOP` and there is deliberately no tool to undo it:
 restart the server (`/mcp` > reconnect in Claude Code, or restart Claude Desktop) to resume.
 
+## Linux
+
+`LinuxBackend` picks the session from `XDG_SESSION_TYPE` (or `WAYLAND_DISPLAY` / `DISPLAY`);
+`LinuxBackend(session="x11" | "wayland")` forces one.
+
+```sh
+# Debian/Ubuntu: AT-SPI accessibility comes from the distribution, not pip
+sudo apt install python3-gi gir1.2-atspi-2.0 xclip        # Wayland: wl-clipboard instead of xclip
+python3 -m venv --system-site-packages .venv && . .venv/bin/activate
+pip install -e ".[linux,deepseek]"
+python examples/linux_smoke_test.py --no-agent           # real-desktop check, writes smoke_report_linux.md
+```
+
+| Layer | X11 | Wayland |
+|---|---|---|
+| Pointer and keyboard | XTEST (python-xlib): real cursor; any character, by remapping a spare keycode when the layout lacks it | `/dev/uinput` virtual keyboard + absolute pointer; needs write access; US-layout typing (use `paste` for other characters); cursor position is the last one sent |
+| Screenshots | `mss` | `grim` (Sway, Hyprland), `gnome-screenshot` or `spectacle` (KDE) if installed |
+| Windows | EWMH list and activation (`_NET_ACTIVE_WINDOW`) | listed through AT-SPI; activating another app's window is not allowed by Wayland |
+| Accessibility | AT-SPI: press, toggle, set value, select, expand, focus | AT-SPI; element bounds may be window-relative, so pixel clicks on elements are X11-only |
+| Clipboard (`paste`) | `xclip` or `xsel` | `wl-copy` |
+| Ctrl+Shift+P stop | `XGrabKey` on the root window (reserved while running, like Windows) | reads `/dev/input/event*` (root or the `input` group); otherwise an XWayland grab that only fires while an X11 app is focused, with a warning |
+
+Wayland input access, once (then log out and in):
+
+```sh
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-ccm-uinput.rules
+sudo usermod -aG input "$USER"
+```
+
+Accessibility trees: GTK, GNOME and LibreOffice apps expose them by default. Qt apps need
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; Chromium and Electron apps need `--force-renderer-accessibility`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit convention (Conventional Commits) and the multi-machine sync workflow.
@@ -380,11 +454,37 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit convention (Conventional C
 ## Status
 
 - Core, agent loop and generation layer: covered by tests using `FakeBackend` and `ScriptedAdapter`.
-- `windows.py` and `macos.py`: written against the Win32/UI Automation and Quartz/AX APIs,
-  **not yet run on real machines**.
+- `macos.py` and `windows.py`: the smoke tests in `examples/` passed on a real Mac and a real Windows
+  PC, and advanced movement was also run and measured on the Mac. Accessibility-first hybrid
+  detection, added later, is covered by the automated tests only.
 - `linux.py`: X11 tested end to end under Xvfb with openbox and AT-SPI, locally and in CI (the
   `linux-desktop` job: pointer, keyboard incl. Unicode, screenshots, windows, AT-SPI tree and
   actions, clipboard, advanced movement, Ctrl+Shift+P, MCP server over stdio). **Not yet run on a
   real Linux desktop**, and the Wayland path (uinput, screenshot tools, evdev stop) is untested.
 - Windows background mode depends on each app exposing UI Automation patterns; controls without
   them raise `UNSUPPORTED` in background mode.
+
+## References
+
+**Motion analysis**
+
+- [libcaptcha/motion-attestation](https://github.com/libcaptcha/motion-attestation) (MIT): a library
+  that tells people from bots by how they move. It was a reference for *what to measure*: path shape,
+  braking, turns, landing offsets, key and click timing, and event order informed the feature list in
+  `computer_control.metrics`. CCM does not include its scoring, and its movement is not tuned to pass
+  that library or any other bot detection.
+
+**Human motor control**
+
+- Flash & Hogan (1985): the minimum-jerk model of arm movement.
+- Meyer et al. (1988): a main movement plus corrective submovements.
+- Fitts's law in the form given by MacKenzie (1992), target width along the approach direction from
+  MacKenzie & Buxton (1992), and mouse throughput from Soukoreff & MacKenzie (2004).
+- Hick (1952) and Hyman (1953): decision time against the number of choices.
+
+**Architecture**
+
+- The computer-use plug-in of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) was
+  studied for its layering of model-facing API and platform backends.
+
+CCM is meant for testing and automating software you own or have permission to test.
